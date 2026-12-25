@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="console-application">
+  <id>io.github.kamfretoz.ModTrak</id>
+  <name>ModTrak</name>
+  <summary>Just a fancy-looking TUI tracker and MIDI player</summary>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>
+      Just a fancy-looking TUI tracker and MIDI player written in Rust with Ratatui.
+    </p>
+  </description>
+  <url type="homepage">https://github.com/kamfretoz/ModTrak</url>
+  <url type="bugtracker">https://github.com/kamfretoz/ModTrak/issues</url>
+  <developer id="io.github.kamfretoz">
+    <name>KamFretoZ</name>
+  </developer>
+  <launchable type="desktop-id">modtrak.desktop</launchable>
+  <provides>
+    <binary>modtrak</binary>
+  </provides>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Audio</category>
+    <category>Player</category>
+    <category>ConsoleOnly</category>
+  </categories>
+</component>

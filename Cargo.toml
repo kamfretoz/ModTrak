@@ -40,7 +40,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Terminal tracker and Standard MIDI music player"
+description = "Just a fancy-looking TUI tracker and MIDI player"
 repository = "https://github.com/kamfretoz/ModTrak"
 
 [features]
