@@ -682,7 +682,7 @@ fn handle_left_click(app: &mut App, mouse: MouseEvent, pos: Position) {
         .cloned()
         && let Some(key_event) = parse_hint_key(&key_label, pos.x, rect)
     {
-        let _ = super::handle_key(app, key_event);
+        super::handle_key(app, key_event);
         return;
     }
     if app
