@@ -1,0 +1,16 @@
+[package]
+name = "modtrak-backend-xmp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+modtrak-audio-core.workspace = true
+
+[build-dependencies]
+cc.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,940 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum InterpolationMode {
+    #[default]
+    Auto,
+    None,
+    Linear,
+    Cubic,
+    Sinc8,
+}
+
+impl InterpolationMode {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::None => "None",
+            Self::Linear => "Linear",
+            Self::Cubic => "Cubic",
+            Self::Sinc8 => "8-tap Sinc",
+        }
+    }
+
+    pub const fn step(self, forward: bool) -> Self {
+        match (self, forward) {
+            (Self::Auto, true) | (Self::Linear, false) => Self::None,
+            (Self::None, true) | (Self::Cubic, false) => Self::Linear,
+            (Self::Linear, true) | (Self::Sinc8, false) => Self::Cubic,
+            (Self::Cubic, true) | (Self::Auto, false) => Self::Sinc8,
+            (Self::Sinc8, true) | (Self::None, false) => Self::Auto,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AmigaFilterMode {
+    #[default]
+    Auto,
+    Off,
+    A500,
+    A1200,
+    Unfiltered,
+}
+
+impl AmigaFilterMode {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Off => "Off",
+            Self::A500 => "A500",
+            Self::A1200 => "A1200",
+            Self::Unfiltered => "Unfiltered",
+        }
+    }
+
+    pub const fn step(self, forward: bool) -> Self {
+        match (self, forward) {
+            (Self::Auto, true) | (Self::A500, false) => Self::Off,
+            (Self::Off, true) | (Self::A1200, false) => Self::A500,
+            (Self::A500, true) | (Self::Unfiltered, false) => Self::A1200,
+            (Self::A1200, true) | (Self::Auto, false) => Self::Unfiltered,
+            (Self::Unfiltered, true) | (Self::Off, false) => Self::Auto,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LedFilterMode {
+    #[default]
+    Auto,
+    On,
+    Off,
+}
+
+impl LedFilterMode {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::On => "On",
+            Self::Off => "Off",
+        }
+    }
+
+    pub const fn step(self, forward: bool) -> Self {
+        match (self, forward) {
+            (Self::Auto, true) | (Self::Off, false) => Self::On,
+            (Self::On, true) | (Self::Auto, false) => Self::Off,
+            (Self::Off, true) | (Self::On, false) => Self::Auto,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TimingMode {
+    #[default]
+    Auto,
+    PalCia,
+    PalVblank,
+    NtscCia,
+    NtscVblank,
+}
+
+impl TimingMode {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::PalCia => "PAL (CIA)",
+            Self::PalVblank => "PAL (VBlank)",
+            Self::NtscCia => "NTSC (CIA)",
+            Self::NtscVblank => "NTSC (VBlank)",
+        }
+    }
+
+    pub const fn step(self, forward: bool) -> Self {
+        match (self, forward) {
+            (Self::Auto, true) | (Self::PalVblank, false) => Self::PalCia,
+            (Self::PalCia, true) | (Self::NtscCia, false) => Self::PalVblank,
+            (Self::PalVblank, true) | (Self::NtscVblank, false) => Self::NtscCia,
+            (Self::NtscCia, true) | (Self::Auto, false) => Self::NtscVblank,
+            (Self::NtscVblank, true) | (Self::PalCia, false) => Self::Auto,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LoopEndPolicy {
+    #[default]
+    Stop,
+    LoopOnceFade,
+    LoopForever,
+}
+
+impl LoopEndPolicy {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Stop => "Stop",
+            Self::LoopOnceFade => "Loop + Fade",
+            Self::LoopForever => "Loop Forever",
+        }
+    }
+
+    pub const fn step(self, forward: bool) -> Self {
+        match (self, forward) {
+            (Self::Stop, true) | (Self::LoopForever, false) => Self::LoopOnceFade,
+            (Self::LoopOnceFade, true) | (Self::Stop, false) => Self::LoopForever,
+            (Self::LoopForever, true) | (Self::LoopOnceFade, false) => Self::Stop,
+        }
+    }
+}
+
+/// How embedded MIDI loop markers (`CC#111`, `loopStart`/`loopEnd`, EMIDI `CC#116`/`117`) behave.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MidiLoopPolicy {
+    Off,
+    #[default]
+    LoopTwiceFade,
+    Infinite,
+}
+
+impl MidiLoopPolicy {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::LoopTwiceFade => "Loop 2x + Fade",
+            Self::Infinite => "Loop Forever",
+        }
+    }
+
+    pub const fn step(self, forward: bool) -> Self {
+        match (self, forward) {
+            (Self::Off, true) | (Self::Infinite, false) => Self::LoopTwiceFade,
+            (Self::LoopTwiceFade, true) | (Self::Off, false) => Self::Infinite,
+            (Self::Infinite, true) | (Self::LoopTwiceFade, false) => Self::Off,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TrackerDspConfig {
+    pub interpolation: InterpolationMode,
+    /// Stereo separation in percent (`0` = mono, `100` = default, `200` = wide).
+    pub stereo_separation: u16,
+    pub amiga_filter: AmigaFilterMode,
+    pub led_filter: LedFilterMode,
+    pub timing: TimingMode,
+    /// `-1` = engine default, `0` = off, `1..=10` = ramp strength.
+    pub volume_ramping: i8,
+    /// OPL FM volume multiplier (`0.0..=4.0`, default `1.0`).
+    pub opl_volume_factor: f32,
+    pub loop_policy: LoopEndPolicy,
+}
+
+impl Default for TrackerDspConfig {
+    fn default() -> Self {
+        Self {
+            interpolation: InterpolationMode::Auto,
+            stereo_separation: 100,
+            amiga_filter: AmigaFilterMode::Auto,
+            led_filter: LedFilterMode::Auto,
+            timing: TimingMode::Auto,
+            volume_ramping: -1,
+            opl_volume_factor: 1.0,
+            loop_policy: LoopEndPolicy::Stop,
+        }
+    }
+}
+
+impl TrackerDspConfig {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.stereo_separation > 200 {
+            return Err(format!(
+                "stereo_separation {} out of range 0..=200",
+                self.stereo_separation
+            ));
+        }
+        if !(-1..=10).contains(&self.volume_ramping) {
+            return Err(format!(
+                "volume_ramping {} out of range -1..=10",
+                self.volume_ramping
+            ));
+        }
+        if !self.opl_volume_factor.is_finite() || !(0.0..=4.0).contains(&self.opl_volume_factor) {
+            return Err(format!(
+                "opl_volume_factor {} out of range 0.0..=4.0",
+                self.opl_volume_factor
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Apply Mid/Side stereo separation (`0%` = mono, `100%` = unchanged, `200%` = 2x wide).
+pub fn apply_stereo_separation(left: &mut [f32], right: &mut [f32], percent: u16) {
+    crate::simd::apply_stereo_separation(left, right, percent);
+}
+
+/// Zero-shift sliding-cursor linear stereo resampler for backends whose internal sample rate
+/// differs from the output device sample rate.
+#[derive(Debug, Clone)]
+pub struct LinearResampler {
+    buf_l: Vec<f32>,
+    buf_r: Vec<f32>,
+    cursor: usize,
+    pos: f64,
+}
+
+impl LinearResampler {
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            buf_l: Vec::with_capacity(capacity),
+            buf_r: Vec::with_capacity(capacity),
+            cursor: 0,
+            pos: 0.0,
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.buf_l.clear();
+        self.buf_r.clear();
+        self.cursor = 0;
+        self.pos = 0.0;
+    }
+
+    pub fn push_planar(&mut self, left: &[f32], right: &[f32]) {
+        let len = left.len().min(right.len());
+        if len == 0 {
+            return;
+        }
+        self.compact_if_needed();
+        self.buf_l.extend_from_slice(&left[..len]);
+        self.buf_r.extend_from_slice(&right[..len]);
+    }
+
+    pub fn has_pair(&self) -> bool {
+        self.buf_l.len().saturating_sub(self.cursor) >= 2
+    }
+
+    pub fn resample(&mut self, dst_l: &mut [f32], dst_r: &mut [f32], step: f64) -> usize {
+        if !self.has_pair() {
+            return 0;
+        }
+        let produced = crate::simd::resample_linear_stereo(
+            &self.buf_l[self.cursor..],
+            &self.buf_r[self.cursor..],
+            dst_l,
+            dst_r,
+            &mut self.pos,
+            step,
+        );
+        let avail = self.buf_l.len() - self.cursor;
+        let adv = (self.pos.floor() as usize).min(avail);
+        self.cursor += adv;
+        self.pos -= adv as f64;
+        produced
+    }
+
+    fn compact_if_needed(&mut self) {
+        if self.cursor == 0 {
+            return;
+        }
+        let remaining = self.buf_l.len() - self.cursor;
+        if remaining == 0 {
+            self.buf_l.clear();
+            self.buf_r.clear();
+            self.cursor = 0;
+        } else if self.cursor >= 2048 || remaining <= 2 {
+            self.buf_l.copy_within(self.cursor.., 0);
+            self.buf_r.copy_within(self.cursor.., 0);
+            self.buf_l.truncate(remaining);
+            self.buf_r.truncate(remaining);
+            self.cursor = 0;
+        }
+    }
+}
+
+fn default_target_lufs() -> f32 {
+    -14.0
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MasterDspConfig {
+    #[serde(default)]
+    pub loudness_norm: bool,
+    #[serde(default = "default_target_lufs")]
+    pub target_lufs: f32,
+    #[serde(default)]
+    pub eq_enabled: bool,
+    #[serde(default)]
+    pub eq_low_db: f32,
+    #[serde(default)]
+    pub eq_mid_db: f32,
+    #[serde(default)]
+    pub eq_high_db: f32,
+    #[serde(default)]
+    pub reverb_mix: f32,
+    #[serde(default)]
+    pub chorus_mix: f32,
+}
+
+impl Default for MasterDspConfig {
+    fn default() -> Self {
+        Self {
+            loudness_norm: false,
+            target_lufs: -14.0,
+            eq_enabled: false,
+            eq_low_db: 0.0,
+            eq_mid_db: 0.0,
+            eq_high_db: 0.0,
+            reverb_mix: 0.0,
+            chorus_mix: 0.0,
+        }
+    }
+}
+
+impl MasterDspConfig {
+    pub fn sanitized(&self) -> Self {
+        let clamp_fin = |v: f32, lo: f32, hi: f32, fb: f32| {
+            if v.is_finite() { v.clamp(lo, hi) } else { fb }
+        };
+        Self {
+            loudness_norm: self.loudness_norm,
+            target_lufs: clamp_fin(self.target_lufs, -24.0, -6.0, -14.0),
+            eq_enabled: self.eq_enabled,
+            eq_low_db: clamp_fin(self.eq_low_db, -12.0, 12.0, 0.0),
+            eq_mid_db: clamp_fin(self.eq_mid_db, -12.0, 12.0, 0.0),
+            eq_high_db: clamp_fin(self.eq_high_db, -12.0, 12.0, 0.0),
+            reverb_mix: clamp_fin(self.reverb_mix, 0.0, 1.0, 0.0),
+            chorus_mix: clamp_fin(self.chorus_mix, 0.0, 1.0, 0.0),
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if !self.target_lufs.is_finite() || !(-24.0..=-6.0).contains(&self.target_lufs) {
+            return Err(format!(
+                "target_lufs {} out of range -24..=-6",
+                self.target_lufs
+            ));
+        }
+        for (name, val) in [
+            ("eq_low_db", self.eq_low_db),
+            ("eq_mid_db", self.eq_mid_db),
+            ("eq_high_db", self.eq_high_db),
+        ] {
+            if !val.is_finite() || !(-12.0..=12.0).contains(&val) {
+                return Err(format!("{name} {val} out of range -12..=12"));
+            }
+        }
+        for (name, val) in [
+            ("reverb_mix", self.reverb_mix),
+            ("chorus_mix", self.chorus_mix),
+        ] {
+            if !val.is_finite() || !(0.0..=1.0).contains(&val) {
+                return Err(format!("{name} {val} out of range 0..=1"));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct BiquadCoeffs {
+    b0: f32,
+    b1: f32,
+    b2: f32,
+    a1: f32,
+    a2: f32,
+}
+
+impl BiquadCoeffs {
+    const BYPASS: Self = Self {
+        b0: 1.0,
+        b1: 0.0,
+        b2: 0.0,
+        a1: 0.0,
+        a2: 0.0,
+    };
+
+    fn low_shelf(sample_rate: f64, freq: f64, db_gain: f64) -> Self {
+        if db_gain.abs() < 0.01 {
+            return Self::BYPASS;
+        }
+        let a = 10.0_f64.powf(db_gain / 40.0);
+        let w0 = std::f64::consts::TAU * (freq / sample_rate.max(8_000.0)).clamp(0.001, 0.45);
+        let cos_w0 = w0.cos();
+        let sin_w0 = w0.sin();
+        let alpha = sin_w0 * 0.5 * std::f64::consts::SQRT_2;
+        let two_sqrt_a_alpha = 2.0 * a.sqrt() * alpha;
+        let b0 = a * ((a + 1.0) - (a - 1.0) * cos_w0 + two_sqrt_a_alpha);
+        let b1 = 2.0 * a * ((a - 1.0) - (a + 1.0) * cos_w0);
+        let b2 = a * ((a + 1.0) - (a - 1.0) * cos_w0 - two_sqrt_a_alpha);
+        let a0 = (a + 1.0) + (a - 1.0) * cos_w0 + two_sqrt_a_alpha;
+        let a1 = -2.0 * ((a - 1.0) + (a + 1.0) * cos_w0);
+        let a2 = (a + 1.0) + (a - 1.0) * cos_w0 - two_sqrt_a_alpha;
+        Self::normalize(b0, b1, b2, a0, a1, a2)
+    }
+
+    fn peaking(sample_rate: f64, freq: f64, q: f64, db_gain: f64) -> Self {
+        if db_gain.abs() < 0.01 {
+            return Self::BYPASS;
+        }
+        let a = 10.0_f64.powf(db_gain / 40.0);
+        let w0 = std::f64::consts::TAU * (freq / sample_rate.max(8_000.0)).clamp(0.001, 0.45);
+        let cos_w0 = w0.cos();
+        let alpha = w0.sin() / (2.0 * q.max(0.2));
+        let b0 = 1.0 + alpha * a;
+        let b1 = -2.0 * cos_w0;
+        let b2 = 1.0 - alpha * a;
+        let a0 = 1.0 + alpha / a;
+        let a1 = -2.0 * cos_w0;
+        let a2 = 1.0 - alpha / a;
+        Self::normalize(b0, b1, b2, a0, a1, a2)
+    }
+
+    fn high_shelf(sample_rate: f64, freq: f64, db_gain: f64) -> Self {
+        if db_gain.abs() < 0.01 {
+            return Self::BYPASS;
+        }
+        let a = 10.0_f64.powf(db_gain / 40.0);
+        let w0 = std::f64::consts::TAU * (freq / sample_rate.max(8_000.0)).clamp(0.001, 0.45);
+        let cos_w0 = w0.cos();
+        let sin_w0 = w0.sin();
+        let alpha = sin_w0 * 0.5 * std::f64::consts::SQRT_2;
+        let two_sqrt_a_alpha = 2.0 * a.sqrt() * alpha;
+        let b0 = a * ((a + 1.0) + (a - 1.0) * cos_w0 + two_sqrt_a_alpha);
+        let b1 = -2.0 * a * ((a - 1.0) + (a + 1.0) * cos_w0);
+        let b2 = a * ((a + 1.0) + (a - 1.0) * cos_w0 - two_sqrt_a_alpha);
+        let a0 = (a + 1.0) - (a - 1.0) * cos_w0 + two_sqrt_a_alpha;
+        let a1 = 2.0 * ((a - 1.0) - (a + 1.0) * cos_w0);
+        let a2 = (a + 1.0) - (a - 1.0) * cos_w0 - two_sqrt_a_alpha;
+        Self::normalize(b0, b1, b2, a0, a1, a2)
+    }
+
+    fn normalize(b0: f64, b1: f64, b2: f64, a0: f64, a1: f64, a2: f64) -> Self {
+        let inv = 1.0 / a0;
+        Self {
+            b0: (b0 * inv) as f32,
+            b1: (b1 * inv) as f32,
+            b2: (b2 * inv) as f32,
+            a1: (a1 * inv) as f32,
+            a2: (a2 * inv) as f32,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct BiquadState {
+    z1_l: f32,
+    z2_l: f32,
+    z1_r: f32,
+    z2_r: f32,
+}
+
+impl BiquadState {
+    #[inline]
+    fn process(&mut self, c: &BiquadCoeffs, l: f32, r: f32) -> (f32, f32) {
+        let yl = c.b0 * l + self.z1_l;
+        self.z1_l = c.b1 * l - c.a1 * yl + self.z2_l;
+        self.z2_l = c.b2 * l - c.a2 * yl;
+
+        let yr = c.b0 * r + self.z1_r;
+        self.z1_r = c.b1 * r - c.a1 * yr + self.z2_r;
+        self.z2_r = c.b2 * r - c.a2 * yr;
+        (yl, yr)
+    }
+}
+
+#[derive(Debug, Clone)]
+struct CombFilter {
+    buf: Vec<f32>,
+    idx: usize,
+    filter_store: f32,
+}
+
+impl CombFilter {
+    fn new(len: usize) -> Self {
+        Self {
+            buf: vec![0.0; len.max(16)],
+            idx: 0,
+            filter_store: 0.0,
+        }
+    }
+
+    #[inline]
+    fn process(&mut self, input: f32, feedback: f32, damp1: f32, damp2: f32) -> f32 {
+        let out = self.buf[self.idx];
+        self.filter_store = out * damp2 + self.filter_store * damp1;
+        let next = input + self.filter_store * feedback;
+        self.buf[self.idx] = if next.abs() < 1e-18 { 0.0 } else { next };
+        self.idx = (self.idx + 1) % self.buf.len();
+        out
+    }
+}
+
+#[derive(Debug, Clone)]
+struct AllpassFilter {
+    buf: Vec<f32>,
+    idx: usize,
+}
+
+impl AllpassFilter {
+    fn new(len: usize) -> Self {
+        Self {
+            buf: vec![0.0; len.max(8)],
+            idx: 0,
+        }
+    }
+
+    #[inline]
+    fn process(&mut self, input: f32) -> f32 {
+        let buf_out = self.buf[self.idx];
+        let out = -input + buf_out;
+        let next = input + buf_out * 0.5;
+        self.buf[self.idx] = if next.abs() < 1e-18 { 0.0 } else { next };
+        self.idx = (self.idx + 1) % self.buf.len();
+        out
+    }
+}
+
+#[derive(Debug, Clone)]
+struct StereoReverb {
+    comb_l: [CombFilter; 4],
+    comb_r: [CombFilter; 4],
+    ap_l: [AllpassFilter; 2],
+    ap_r: [AllpassFilter; 2],
+}
+
+impl StereoReverb {
+    fn new(sample_rate: u32) -> Self {
+        let scale = f64::from(sample_rate.max(8_000)) / 44_100.0;
+        let scaled = |t: usize| ((t as f64) * scale).round().max(16.0) as usize;
+        let spread = ((23.0 * scale).round() as usize).max(4);
+        Self {
+            comb_l: [
+                CombFilter::new(scaled(1116)),
+                CombFilter::new(scaled(1277)),
+                CombFilter::new(scaled(1422)),
+                CombFilter::new(scaled(1557)),
+            ],
+            comb_r: [
+                CombFilter::new(scaled(1116) + spread),
+                CombFilter::new(scaled(1277) + spread),
+                CombFilter::new(scaled(1422) + spread),
+                CombFilter::new(scaled(1557) + spread),
+            ],
+            ap_l: [
+                AllpassFilter::new(scaled(556)),
+                AllpassFilter::new(scaled(341)),
+            ],
+            ap_r: [
+                AllpassFilter::new(scaled(556) + spread),
+                AllpassFilter::new(scaled(341) + spread),
+            ],
+        }
+    }
+
+    #[inline]
+    fn process_sample(&mut self, in_l: f32, in_r: f32) -> (f32, f32) {
+        let input = (in_l + in_r) * 0.025;
+        let feedback = 0.82_f32;
+        let damp1 = 0.35_f32;
+        let damp2 = 1.0 - damp1;
+        let mut out_l = 0.0_f32;
+        let mut out_r = 0.0_f32;
+        for c in &mut self.comb_l {
+            out_l += c.process(input, feedback, damp1, damp2);
+        }
+        for c in &mut self.comb_r {
+            out_r += c.process(input, feedback, damp1, damp2);
+        }
+        for ap in &mut self.ap_l {
+            out_l = ap.process(out_l);
+        }
+        for ap in &mut self.ap_r {
+            out_r = ap.process(out_r);
+        }
+        (out_l, out_r)
+    }
+}
+
+#[derive(Debug, Clone)]
+struct StereoChorus {
+    buf_l: Vec<f32>,
+    buf_r: Vec<f32>,
+    write_idx: usize,
+    phase: f64,
+    phase_inc: f64,
+    base_delay: f32,
+    mod_depth: f32,
+}
+
+impl StereoChorus {
+    fn new(sample_rate: u32) -> Self {
+        let sr = f64::from(sample_rate.max(8_000));
+        let len = (sr * 0.06).ceil().max(512.0) as usize;
+        Self {
+            buf_l: vec![0.0; len],
+            buf_r: vec![0.0; len],
+            write_idx: 0,
+            phase: 0.0,
+            phase_inc: std::f64::consts::TAU * 0.85 / sr,
+            base_delay: (sr * 0.012) as f32,
+            mod_depth: (sr * 0.004) as f32,
+        }
+    }
+
+    #[inline]
+    fn read_interp(buf: &[f32], write_idx: usize, delay_samples: f32) -> f32 {
+        let len = buf.len();
+        let max_d = (len - 2) as f32;
+        let d = delay_samples.clamp(1.0, max_d);
+        let d_floor = d.floor() as usize;
+        let frac = d - d_floor as f32;
+        let i0 = (write_idx + len - d_floor) % len;
+        let i1 = (i0 + len - 1) % len;
+        buf[i0] + (buf[i1] - buf[i0]) * frac
+    }
+
+    #[inline]
+    fn process_sample(&mut self, in_l: f32, in_r: f32) -> (f32, f32) {
+        self.buf_l[self.write_idx] = in_l;
+        self.buf_r[self.write_idx] = in_r;
+        let s_l = self.phase.sin() as f32;
+        let s_r = self.phase.cos() as f32;
+        let wet_l = Self::read_interp(
+            &self.buf_l,
+            self.write_idx,
+            self.base_delay + self.mod_depth * s_l,
+        );
+        let wet_r = Self::read_interp(
+            &self.buf_r,
+            self.write_idx,
+            self.base_delay + self.mod_depth * s_r,
+        );
+        self.write_idx = (self.write_idx + 1) % self.buf_l.len();
+        self.phase += self.phase_inc;
+        if self.phase >= std::f64::consts::TAU {
+            self.phase -= std::f64::consts::TAU;
+        }
+        (wet_l, wet_r)
+    }
+}
+
+/// Zero-allocation realtime master DSP chain (3-band EQ, stereo Freeverb, chorus, LUFS norm + soft limiter).
+#[derive(Debug, Clone)]
+pub struct MasterDspChain {
+    sample_rate: f64,
+    config: MasterDspConfig,
+    eq_low: BiquadCoeffs,
+    eq_mid: BiquadCoeffs,
+    eq_high: BiquadCoeffs,
+    eq_state: [BiquadState; 3],
+    reverb: StereoReverb,
+    chorus: StereoChorus,
+    loudness_gain: f32,
+    measured_lufs: Option<f32>,
+}
+
+impl MasterDspChain {
+    pub fn new(sample_rate: u32) -> Self {
+        Self {
+            sample_rate: f64::from(sample_rate.max(8_000)),
+            config: MasterDspConfig::default(),
+            eq_low: BiquadCoeffs::BYPASS,
+            eq_mid: BiquadCoeffs::BYPASS,
+            eq_high: BiquadCoeffs::BYPASS,
+            eq_state: [BiquadState::default(); 3],
+            reverb: StereoReverb::new(sample_rate),
+            chorus: StereoChorus::new(sample_rate),
+            loudness_gain: 1.0,
+            measured_lufs: None,
+        }
+    }
+
+    pub fn set_config(&mut self, config: &MasterDspConfig) {
+        let next = config.sanitized();
+        if next == self.config {
+            return;
+        }
+        self.config = next;
+        if self.config.eq_enabled {
+            self.eq_low =
+                BiquadCoeffs::low_shelf(self.sample_rate, 120.0, f64::from(self.config.eq_low_db));
+            self.eq_mid = BiquadCoeffs::peaking(
+                self.sample_rate,
+                1000.0,
+                0.9,
+                f64::from(self.config.eq_mid_db),
+            );
+            self.eq_high = BiquadCoeffs::high_shelf(
+                self.sample_rate,
+                8000.0,
+                f64::from(self.config.eq_high_db),
+            );
+        } else {
+            self.eq_low = BiquadCoeffs::BYPASS;
+            self.eq_mid = BiquadCoeffs::BYPASS;
+            self.eq_high = BiquadCoeffs::BYPASS;
+        }
+        self.recompute_loudness_gain();
+    }
+
+    pub fn set_measured_lufs(&mut self, lufs: Option<f32>) {
+        self.measured_lufs = lufs.filter(|v| v.is_finite());
+        self.recompute_loudness_gain();
+    }
+
+    fn recompute_loudness_gain(&mut self) {
+        if !self.config.loudness_norm {
+            self.loudness_gain = 1.0;
+            return;
+        }
+        if let Some(measured) = self.measured_lufs {
+            let delta_db = (self.config.target_lufs - measured).clamp(-18.0, 18.0);
+            self.loudness_gain = 10.0_f32.powf(delta_db / 20.0);
+        } else {
+            self.loudness_gain = 1.0;
+        }
+    }
+
+    #[inline]
+    fn soft_limit(sample: f32) -> f32 {
+        let a = sample.abs();
+        if a <= 0.95 {
+            sample
+        } else {
+            sample.signum() * (0.95 + 0.05 * ((a - 0.95) * 20.0).tanh())
+        }
+    }
+
+    pub fn process_block(&mut self, left: &mut [f32], right: &mut [f32]) {
+        let active_eq = self.config.eq_enabled;
+        let chorus_mix = self.config.chorus_mix;
+        let reverb_mix = self.config.reverb_mix;
+        let norm_active = self.config.loudness_norm;
+        if !active_eq
+            && chorus_mix <= 0.001
+            && reverb_mix <= 0.001
+            && (!norm_active || (self.loudness_gain - 1.0).abs() <= 1e-4)
+        {
+            return;
+        }
+        let n = left.len().min(right.len());
+        let gain = self.loudness_gain;
+        for idx in 0..n {
+            let mut l = left[idx];
+            let mut r = right[idx];
+            if !l.is_finite() {
+                l = 0.0;
+            }
+            if !r.is_finite() {
+                r = 0.0;
+            }
+            if active_eq {
+                (l, r) = self.eq_state[0].process(&self.eq_low, l, r);
+                (l, r) = self.eq_state[1].process(&self.eq_mid, l, r);
+                (l, r) = self.eq_state[2].process(&self.eq_high, l, r);
+            }
+            if chorus_mix > 0.001 {
+                let (cl, cr) = self.chorus.process_sample(l, r);
+                let dry = 1.0 - chorus_mix * 0.5;
+                let wet = chorus_mix * 0.5;
+                l = l * dry + cl * wet;
+                r = r * dry + cr * wet;
+            }
+            if reverb_mix > 0.001 {
+                let (rl, rr) = self.reverb.process_sample(l, r);
+                l = l * (1.0 - reverb_mix * 0.35) + rl * reverb_mix;
+                r = r * (1.0 - reverb_mix * 0.35) + rr * reverb_mix;
+            }
+            l *= gain;
+            r *= gain;
+            left[idx] = Self::soft_limit(l);
+            right[idx] = Self::soft_limit(r);
+        }
+    }
+}
+
+/// Offline ITU-R BS.1770-4 / EBU R128 integrated loudness and sample-peak meter.
+#[derive(Debug, Clone)]
+pub struct EbuR128Meter {
+    stage1_c: BiquadCoeffs,
+    stage2_c: BiquadCoeffs,
+    stage1_s: BiquadState,
+    stage2_s: BiquadState,
+    step_frames: usize,
+    ring: [f64; 4],
+    ring_idx: usize,
+    cur_energy: f64,
+    cur_frames: usize,
+    block_lufs: Vec<f64>,
+    peak_abs: f64,
+}
+
+impl EbuR128Meter {
+    pub fn new(sample_rate: u32) -> Self {
+        let sr = f64::from(sample_rate.max(8_000));
+        // BS.1770-4 Stage 1 shelf & Stage 2 high-pass, bilinear-transformed for `sr`.
+        let stage1_c = BiquadCoeffs::high_shelf(sr, 1500.0, 4.0);
+        let f0 = 38.135_470_876_024_44_f64;
+        let q = 0.500_327_037_323_877_3_f64;
+        let k = (std::f64::consts::PI * f0 / sr).tan();
+        let k2 = k * k;
+        let a0 = 1.0 + k / q + k2;
+        let stage2_c =
+            BiquadCoeffs::normalize(1.0, -2.0, 1.0, a0, 2.0 * (k2 - 1.0), 1.0 - k / q + k2);
+        let step_frames = ((sr * 0.1).round() as usize).max(1);
+        Self {
+            stage1_c,
+            stage2_c,
+            stage1_s: BiquadState::default(),
+            stage2_s: BiquadState::default(),
+            step_frames,
+            ring: [0.0; 4],
+            ring_idx: 0,
+            cur_energy: 0.0,
+            cur_frames: 0,
+            block_lufs: Vec::new(),
+            peak_abs: 0.0,
+        }
+    }
+
+    pub fn feed_stereo(&mut self, left: &[f32], right: &[f32]) {
+        let n = left.len().min(right.len());
+        for i in 0..n {
+            let raw_l = if left[i].is_finite() { left[i] } else { 0.0 };
+            let raw_r = if right[i].is_finite() { right[i] } else { 0.0 };
+            self.peak_abs = self
+                .peak_abs
+                .max(f64::from(raw_l.abs()))
+                .max(f64::from(raw_r.abs()));
+            let (s1l, s1r) = self.stage1_s.process(&self.stage1_c, raw_l, raw_r);
+            let (kl, kr) = self.stage2_s.process(&self.stage2_c, s1l, s1r);
+            self.cur_energy += f64::from(kl) * f64::from(kl) + f64::from(kr) * f64::from(kr);
+            self.cur_frames += 1;
+            if self.cur_frames >= self.step_frames {
+                let mean_100ms = self.cur_energy / (self.step_frames as f64);
+                self.ring[self.ring_idx] = mean_100ms;
+                self.ring_idx = (self.ring_idx + 1) % 4;
+                if self.block_lufs.len() < 3 && self.ring_idx == 0 {
+                    // Push once the first 400 ms window has filled.
+                }
+                let block_power = (self.ring[0] + self.ring[1] + self.ring[2] + self.ring[3]) / 4.0;
+                if block_power > 1e-12 {
+                    self.block_lufs.push(block_power);
+                }
+                self.cur_energy = 0.0;
+                self.cur_frames = 0;
+            }
+        }
+    }
+
+    /// Returns `(integrated_lufs, peak_dbfs)`.
+    pub fn finish(&self) -> (f64, f64) {
+        let peak_db = if self.peak_abs > 1e-12 {
+            20.0 * self.peak_abs.log10()
+        } else {
+            -120.0
+        };
+        let abs_thresh = 10.0_f64.powf((-70.0 + 0.691) / 10.0);
+        let mut abs_sum = 0.0_f64;
+        let mut abs_cnt = 0usize;
+        for &z in &self.block_lufs {
+            if z > abs_thresh {
+                abs_sum += z;
+                abs_cnt += 1;
+            }
+        }
+        if abs_cnt == 0 {
+            if let Some(&z) = self.block_lufs.last() {
+                let lufs = (-0.691 + 10.0 * z.max(1e-12).log10()).clamp(-70.0, 6.0);
+                return (lufs, peak_db);
+            }
+            return (-70.0, peak_db);
+        }
+        let abs_lufs = -0.691 + 10.0 * (abs_sum / abs_cnt as f64).log10();
+        let rel_thresh = 10.0_f64.powf((abs_lufs - 10.0 + 0.691) / 10.0);
+        let mut rel_sum = 0.0_f64;
+        let mut rel_cnt = 0usize;
+        for &z in &self.block_lufs {
+            if z > rel_thresh {
+                rel_sum += z;
+                rel_cnt += 1;
+            }
+        }
+        let mean_z = if rel_cnt > 0 {
+            rel_sum / rel_cnt as f64
+        } else {
+            abs_sum / abs_cnt as f64
+        };
+        let lufs = (-0.691 + 10.0 * mean_z.max(1e-12).log10()).clamp(-70.0, 6.0);
+        (lufs, peak_db)
+    }
+}

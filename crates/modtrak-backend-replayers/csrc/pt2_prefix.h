@@ -1,0 +1,127 @@
+#pragma once
+
+#include <stddef.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <string.h>
+#include <math.h>
+
+/* Per-channel PCM tap length. Must match CHANNEL_SCOPE_SAMPLES in
+ * crates/modtrak-audio-core/src/tracker.rs; there is no cross-language check. */
+#ifndef MODTRAK_SCOPE_LEN
+#define MODTRAK_SCOPE_LEN 2048
+#endif
+
+#define bBotScreen modtrak_pt2_bBotScreen
+#define bDiskOp modtrak_pt2_bDiskOp
+#define bEditOp1 modtrak_pt2_bEditOp1
+#define bEditOp2 modtrak_pt2_bEditOp2
+#define bEditOp3 modtrak_pt2_bEditOp3
+#define bEditOp4 modtrak_pt2_bEditOp4
+#define bMidScreen modtrak_pt2_bMidScreen
+#define bPosEd modtrak_pt2_bPosEd
+#define bSampler modtrak_pt2_bSampler
+#define bTopScreen modtrak_pt2_bTopScreen
+#define blepAdd modtrak_pt2_blepAdd
+#define blepRun modtrak_pt2_blepRun
+#define ciaBpm2Hz modtrak_pt2_ciaBpm2Hz
+#define clearBlepState modtrak_pt2_clearBlepState
+#define clearDownsample2xStates modtrak_pt2_clearDownsample2xStates
+#define clearOnePoleFilterState modtrak_pt2_clearOnePoleFilterState
+#define clearSamples modtrak_pt2_clearSamples
+#define clearSong modtrak_pt2_clearSong
+#define clearTwoPoleFilterState modtrak_pt2_clearTwoPoleFilterState
+#define createEmptyMod modtrak_pt2_createEmptyMod
+#define cursorColors modtrak_pt2_cursorColors
+#define decPatt modtrak_pt2_decPatt
+#define detectMod31 modtrak_pt2_detectMod31
+#define doStopIt modtrak_pt2_doStopIt
+#define downsample2x16Bit modtrak_pt2_downsample2x16Bit
+#define downsample2x32Bit modtrak_pt2_downsample2x32Bit
+#define downsample2x8Bit modtrak_pt2_downsample2x8Bit
+#define downsample2x8BitU modtrak_pt2_downsample2x8BitU
+#define downsample2xDouble modtrak_pt2_downsample2xDouble
+#define downsample2xFloat modtrak_pt2_downsample2xFloat
+#define downsample2x_L modtrak_pt2_downsample2x_L
+#define downsample2x_R modtrak_pt2_downsample2x_R
+#define ftuneStrTab modtrak_pt2_ftuneStrTab
+#define gotoNextMulti modtrak_pt2_gotoNextMulti
+#define hexTable modtrak_pt2_hexTable
+#define incPatt modtrak_pt2_incPatt
+#define initializeModuleChannels modtrak_pt2_initializeModuleChannels
+#define loadMod15 modtrak_pt2_loadMod15
+#define loadMod31 modtrak_pt2_loadMod31
+#define modFree modtrak_pt2_modFree
+#define modPlay modtrak_pt2_modPlay
+#define modSetPattern modtrak_pt2_modSetPattern
+#define modSetPos modtrak_pt2_modSetPos
+#define modSetSpeed modtrak_pt2_modSetSpeed
+#define modSetTempo modtrak_pt2_modSetTempo
+#define modStop modtrak_pt2_modStop
+#define modulationTable modtrak_pt2_modulationTable
+#define noteNames1 modtrak_pt2_noteNames1
+#define noteNames2 modtrak_pt2_noteNames2
+#define noteNames3 modtrak_pt2_noteNames3
+#define noteNames4 modtrak_pt2_noteNames4
+#define onePoleHPFilter modtrak_pt2_onePoleHPFilter
+#define onePoleHPFilterStereo modtrak_pt2_onePoleHPFilterStereo
+#define onePoleLPFilter modtrak_pt2_onePoleLPFilter
+#define onePoleLPFilterStereo modtrak_pt2_onePoleLPFilterStereo
+#define pNoteTable modtrak_pt2_pNoteTable
+#define paulaDisableFilters modtrak_pt2_paulaDisableFilters
+#define paulaGenerateSamples modtrak_pt2_paulaGenerateSamples
+#define paulaGetNullSamplePtr modtrak_pt2_paulaGetNullSamplePtr
+#define paulaSetup modtrak_pt2_paulaSetup
+#define paulaWriteByte modtrak_pt2_paulaWriteByte
+#define paulaWritePtr modtrak_pt2_paulaWritePtr
+#define paulaWriteWord modtrak_pt2_paulaWriteWord
+#define periodTable modtrak_pt2_periodTable
+#define playPattern modtrak_pt2_playPattern
+#define resetPlaybackTimeCounter modtrak_pt2_resetPlaybackTimeCounter
+#define resetSong modtrak_pt2_resetSong
+#define restartSong modtrak_pt2_restartSong
+#define setPattern modtrak_pt2_setPattern
+#define setReplayerPosToTrackerPos modtrak_pt2_setReplayerPosToTrackerPos
+#define setupOnePoleFilter modtrak_pt2_setupOnePoleFilter
+#define setupTwoPoleFilter modtrak_pt2_setupTwoPoleFilter
+#define songTickDuration56fp modtrak_pt2_songTickDuration56fp
+#define storeTempVariables modtrak_pt2_storeTempVariables
+#define tickReplayer modtrak_pt2_tickReplayer
+#define turnOffVoices modtrak_pt2_turnOffVoices
+#define twoPoleLPFilter modtrak_pt2_twoPoleLPFilter
+#define twoPoleLPFilterStereo modtrak_pt2_twoPoleLPFilterStereo
+#define updateNewPos modtrak_pt2_updateNewPos
+#define updatePaulaLoops modtrak_pt2_updatePaulaLoops
+#define vibratoTable modtrak_pt2_vibratoTable
+#define vuMeterHeights modtrak_pt2_vuMeterHeights
+
+#define audio modtrak_pt2_audio
+#define config modtrak_pt2_config
+#define cursor modtrak_pt2_cursor
+#define diskop modtrak_pt2_diskop
+#define displayErrorMsg modtrak_pt2_displayErrorMsg
+#define editor modtrak_pt2_editor
+#define keyb modtrak_pt2_keyb
+#define lockAudio modtrak_pt2_lockAudio
+#define mouse modtrak_pt2_mouse
+#define pointerSetMode modtrak_pt2_pointerSetMode
+#define pointerSetModeThreadSafe modtrak_pt2_pointerSetModeThreadSafe
+#define posEdClearNames modtrak_pt2_posEdClearNames
+#define renderMuteButtons modtrak_pt2_renderMuteButtons
+#define resetAudioDither modtrak_pt2_resetAudioDither
+#define setLEDFilter modtrak_pt2_setLEDFilter
+#define setSyncTickTimeLen modtrak_pt2_setSyncTickTimeLen
+#define setVisualsDMACON modtrak_pt2_setVisualsDMACON
+#define setVisualsDataPtr modtrak_pt2_setVisualsDataPtr
+#define setVisualsLength modtrak_pt2_setVisualsLength
+#define setVisualsPeriod modtrak_pt2_setVisualsPeriod
+#define setVisualsVolume modtrak_pt2_setVisualsVolume
+#define song modtrak_pt2_song
+#define statusOutOfMemory modtrak_pt2_statusOutOfMemory
+#define textEdit modtrak_pt2_textEdit
+#define ui modtrak_pt2_ui
+#define unlockAudio modtrak_pt2_unlockAudio
+#define updateCurrSample modtrak_pt2_updateCurrSample
+#define updateCursorPos modtrak_pt2_updateCursorPos
+#define video modtrak_pt2_video

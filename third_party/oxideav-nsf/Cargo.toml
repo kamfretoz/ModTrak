@@ -1,0 +1,16 @@
+[package]
+edition = "2024"
+rust-version = "1.95"
+name = "oxideav-nsf"
+version = "0.0.6"
+authors = ["Mark Karpeles"]
+description = "Pure-Rust NSF (Nintendo Sound Format) player for oxideav — clean-room from nesdev.org wiki"
+license = "MIT"
+repository = "https://github.com/OxideAV/oxideav-nsf"
+publish = false
+
+[lib]
+name = "oxideav_nsf"
+path = "src/lib.rs"
+
+[lints]

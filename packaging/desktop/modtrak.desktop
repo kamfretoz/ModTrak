@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=ModTrak
+GenericName=Fancy TUI Tracker and MIDI Music Player
+Comment=A Fancy TUI tracker and Standard MIDI music player
+Exec=modtrak %F
+Terminal=true
+StartupNotify=false
+Categories=AudioVideo;Audio;Player;ConsoleOnly;
+MimeType=audio/x-mod;audio/x-xm;audio/x-s3m;audio/x-it;audio/midi;audio/x-midi;
+Keywords=tracker;mod;xm;s3m;it;midi;music;tui;

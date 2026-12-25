@@ -1,0 +1,5 @@
+# lld is several times faster than the default bfd linker and ships
+# with the standard toolchain packages on Linux. macOS and Windows keep their
+# defaults; the setting is scoped to this triple on purpose.
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "link-arg=-fuse-ld=lld"]

@@ -1,0 +1,25 @@
+[package]
+name = "modtrak-backend-chip"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT AND BSD-2-Clause AND BSD-3-Clause"
+publish.workspace = true
+
+[dependencies]
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+modtrak-audio-core.workspace = true
+mos6510 = "0.1"
+mos6581 = "0.3"
+oxideav-nsf = { path = "../../third_party/oxideav-nsf" }
+snes-apu = "0.1.12"
+spc = "0.1"
+ym2149-common = "0.9"
+ym2149-sndh-replayer = { path = "../../third_party/ym2149-sndh-replayer" }
+ym2149-ym-replayer = { version = "0.9", default-features = false, features = ["effects", "tracker", "digidrums"] }
+
+[build-dependencies]
+cc.workspace = true
+
+[lints]
+workspace = true

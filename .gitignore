@@ -1,0 +1,23 @@
+/target/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*~
+
+# AI stuff
+.gemini/
+.claude/
+.cursor/
+.agents/
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+
+# Logs / misc
+*.log
+*.orig
+*.rej

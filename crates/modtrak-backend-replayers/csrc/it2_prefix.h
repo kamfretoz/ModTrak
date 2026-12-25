@@ -1,0 +1,165 @@
+#pragma once
+
+#include <stddef.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <string.h>
+#include <math.h>
+
+/* Per-channel PCM tap length. Must match CHANNEL_SCOPE_SAMPLES in
+ * crates/modtrak-audio-core/src/tracker.rs; there is no cross-language check. */
+#ifndef MODTRAK_SCOPE_LEN
+#define MODTRAK_SCOPE_LEN 2048
+#endif
+#include <stdio.h>
+
+static inline bool modtrak_it2_openMixer(int32_t mixingFrequency, int32_t mixingBufferSize) {
+    (void)mixingFrequency;
+    (void)mixingBufferSize;
+    return true;
+}
+static inline void modtrak_it2_closeMixer(void) {}
+static inline void modtrak_it2_lockMixer(void) {}
+static inline void modtrak_it2_unlockMixer(void) {}
+
+#define openMixer modtrak_it2_openMixer
+#define closeMixer modtrak_it2_closeMixer
+#define lockMixer modtrak_it2_lockMixer
+#define unlockMixer modtrak_it2_unlockMixer
+
+#define AllocateChannel modtrak_it2_AllocateChannel
+#define ApplyRandomValues modtrak_it2_ApplyRandomValues
+#define CommandD modtrak_it2_CommandD
+#define CommandE modtrak_it2_CommandE
+#define CommandF modtrak_it2_CommandF
+#define CommandG modtrak_it2_CommandG
+#define CommandH modtrak_it2_CommandH
+#define CommandI modtrak_it2_CommandI
+#define CommandJ modtrak_it2_CommandJ
+#define CommandK modtrak_it2_CommandK
+#define CommandL modtrak_it2_CommandL
+#define CommandN modtrak_it2_CommandN
+#define CommandP modtrak_it2_CommandP
+#define CommandQ modtrak_it2_CommandQ
+#define CommandR modtrak_it2_CommandR
+#define CommandS modtrak_it2_CommandS
+#define CommandT modtrak_it2_CommandT
+#define CommandW modtrak_it2_CommandW
+#define CommandY modtrak_it2_CommandY
+#define Driver modtrak_it2_Driver
+#define DriverClose modtrak_it2_DriverClose
+#define DriverFixSamples modtrak_it2_DriverFixSamples
+#define DriverMix modtrak_it2_DriverMix
+#define DriverMixSamples modtrak_it2_DriverMixSamples
+#define DriverPostMix modtrak_it2_DriverPostMix
+#define DriverResetMixer modtrak_it2_DriverResetMixer
+#define DriverSetMixVolume modtrak_it2_DriverSetMixVolume
+#define DriverSetTempo modtrak_it2_DriverSetTempo
+#define FineLinearSlideDownTable modtrak_it2_FineLinearSlideDownTable
+#define FineLinearSlideUpTable modtrak_it2_FineLinearSlideUpTable
+#define FineSineData modtrak_it2_FineSineData
+#define GetLoopInformation modtrak_it2_GetLoopInformation
+#define HQ_InitDriver modtrak_it2_HQ_InitDriver
+#define HQ_MixFunctionTables modtrak_it2_HQ_MixFunctionTables
+#define InitCommandA modtrak_it2_InitCommandA
+#define InitCommandB modtrak_it2_InitCommandB
+#define InitCommandC modtrak_it2_InitCommandC
+#define InitCommandD modtrak_it2_InitCommandD
+#define InitCommandE modtrak_it2_InitCommandE
+#define InitCommandF modtrak_it2_InitCommandF
+#define InitCommandG modtrak_it2_InitCommandG
+#define InitCommandH modtrak_it2_InitCommandH
+#define InitCommandI modtrak_it2_InitCommandI
+#define InitCommandJ modtrak_it2_InitCommandJ
+#define InitCommandK modtrak_it2_InitCommandK
+#define InitCommandL modtrak_it2_InitCommandL
+#define InitCommandM modtrak_it2_InitCommandM
+#define InitCommandN modtrak_it2_InitCommandN
+#define InitCommandO modtrak_it2_InitCommandO
+#define InitCommandP modtrak_it2_InitCommandP
+#define InitCommandQ modtrak_it2_InitCommandQ
+#define InitCommandR modtrak_it2_InitCommandR
+#define InitCommandS modtrak_it2_InitCommandS
+#define InitCommandT modtrak_it2_InitCommandT
+#define InitCommandU modtrak_it2_InitCommandU
+#define InitCommandV modtrak_it2_InitCommandV
+#define InitCommandW modtrak_it2_InitCommandW
+#define InitCommandX modtrak_it2_InitCommandX
+#define InitCommandY modtrak_it2_InitCommandY
+#define InitCommandZ modtrak_it2_InitCommandZ
+#define InitNoCommand modtrak_it2_InitNoCommand
+#define InitPlayInstrument modtrak_it2_InitPlayInstrument
+#define LinearSlideDownTable modtrak_it2_LinearSlideDownTable
+#define LinearSlideUpTable modtrak_it2_LinearSlideUpTable
+#define LoadIT modtrak_it2_LoadIT
+#define LoadS3M modtrak_it2_LoadS3M
+#define MIDITranslate modtrak_it2_MIDITranslate
+#define Music_AllocatePattern modtrak_it2_Music_AllocatePattern
+#define Music_AllocateRightSample modtrak_it2_Music_AllocateRightSample
+#define Music_AllocateSample modtrak_it2_Music_AllocateSample
+#define Music_CalculateFilterTables modtrak_it2_Music_CalculateFilterTables
+#define Music_Close modtrak_it2_Music_Close
+#define Music_FillAudioBuffer modtrak_it2_Music_FillAudioBuffer
+#define Music_FreeSong modtrak_it2_Music_FreeSong
+#define Music_GetActiveVoices modtrak_it2_Music_GetActiveVoices
+#define Music_GetMIDIDataArea modtrak_it2_Music_GetMIDIDataArea
+#define Music_Init modtrak_it2_Music_Init
+#define Music_InitTempo modtrak_it2_Music_InitTempo
+#define Music_LoadFromData modtrak_it2_Music_LoadFromData
+#define Music_LoadFromFile modtrak_it2_Music_LoadFromFile
+#define Music_NextOrder modtrak_it2_Music_NextOrder
+#define Music_PlaySong modtrak_it2_Music_PlaySong
+#define Music_PrepareWAVRender modtrak_it2_Music_PrepareWAVRender
+#define Music_PreviousOrder modtrak_it2_Music_PreviousOrder
+#define Music_ReleaseAllPatterns modtrak_it2_Music_ReleaseAllPatterns
+#define Music_ReleaseAllSamples modtrak_it2_Music_ReleaseAllSamples
+#define Music_ReleasePattern modtrak_it2_Music_ReleasePattern
+#define Music_ReleaseSample modtrak_it2_Music_ReleaseSample
+#define Music_RenderToWAV modtrak_it2_Music_RenderToWAV
+#define Music_SetDefaultMIDIDataArea modtrak_it2_Music_SetDefaultMIDIDataArea
+#define Music_Stop modtrak_it2_Music_Stop
+#define Music_StopChannels modtrak_it2_Music_StopChannels
+#define NoCommand modtrak_it2_NoCommand
+#define PitchSlideDown modtrak_it2_PitchSlideDown
+#define PitchSlideUp modtrak_it2_PitchSlideUp
+#define PitchSlideUpLinear modtrak_it2_PitchSlideUpLinear
+#define PitchTable modtrak_it2_PitchTable
+#define Random modtrak_it2_Random
+#define ReadBytes modtrak_it2_ReadBytes
+#define RecalculateAllVolumes modtrak_it2_RecalculateAllVolumes
+#define SB16MMX_InitDriver modtrak_it2_SB16MMX_InitDriver
+#define SB16MMX_MixFunctionTables modtrak_it2_SB16MMX_MixFunctionTables
+#define SB16_InitDriver modtrak_it2_SB16_InitDriver
+#define SB16_MixFunctionTables modtrak_it2_SB16_MixFunctionTables
+#define Song modtrak_it2_Song
+#define Update modtrak_it2_Update
+#define UpdateForwardsLoop modtrak_it2_UpdateForwardsLoop
+#define UpdateForwardsLoopHQ modtrak_it2_UpdateForwardsLoopHQ
+#define UpdateNoLoop modtrak_it2_UpdateNoLoop
+#define UpdateNoLoopHQ modtrak_it2_UpdateNoLoopHQ
+#define UpdatePingPongLoop modtrak_it2_UpdatePingPongLoop
+#define UpdatePingPongLoopHQ modtrak_it2_UpdatePingPongLoopHQ
+#define VolumeCommandC modtrak_it2_VolumeCommandC
+#define VolumeCommandD modtrak_it2_VolumeCommandD
+#define VolumeCommandE modtrak_it2_VolumeCommandE
+#define VolumeCommandF modtrak_it2_VolumeCommandF
+#define VolumeCommandG modtrak_it2_VolumeCommandG
+#define WAVRender_Flag modtrak_it2_WAVRender_Flag
+#define WAVWriter_InitDriver modtrak_it2_WAVWriter_InitDriver
+#define WAVWriter_MixFunctionTables modtrak_it2_WAVWriter_MixFunctionTables
+#define fixSamplesFwdLoop modtrak_it2_fixSamplesFwdLoop
+#define fixSamplesNoLoop modtrak_it2_fixSamplesNoLoop
+#define fixSamplesPingpong modtrak_it2_fixSamplesPingpong
+#define hChn modtrak_it2_hChn
+#define mclose modtrak_it2_mclose
+#define meof modtrak_it2_meof
+#define mopen modtrak_it2_mopen
+#define mread modtrak_it2_mread
+#define mseek modtrak_it2_mseek
+#define mtell modtrak_it2_mtell
+#define sChn modtrak_it2_sChn
+#define setHQDriverMixGain modtrak_it2_setHQDriverMixGain
+#define unfixSamplesFwdLoop modtrak_it2_unfixSamplesFwdLoop
+#define unfixSamplesPingpong modtrak_it2_unfixSamplesPingpong
+#define unpackMMCMP modtrak_it2_unpackMMCMP

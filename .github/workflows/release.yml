@@ -1,0 +1,115 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux packages (deb, rpm, pkg.tar.zst)
+    runs-on: ubuntu-latest
+    # Old glibc baseline so the binary runs on current Ubuntu/Debian, Fedora and Arch.
+    container: ubuntu:20.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      # Link libstdc++ statically to keep the glibc/GLIBCXX baseline low.
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: >-
+        -C link-arg=-fuse-ld=lld -C link-arg=-static-libgcc
+        -C link-arg=-Wl,-Bstatic -C link-arg=-lstdc++ -C link-arg=-Wl,-Bdynamic
+      CXXSTDLIB_x86_64_unknown_linux_gnu: ''
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends \
+            build-essential lld pkg-config libasound2-dev ca-certificates curl git
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$channel"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Build
+        run: cargo build --release --locked --bin modtrak
+      - name: Check glibc baseline
+        run: objdump -T target/release/modtrak | grep -oE 'GLIBC_[0-9.]+|GLIBCXX_[0-9.]+' | sort -Vu | tail -n 3
+      - name: Install nfpm
+        run: |
+          curl -fsSL https://github.com/goreleaser/nfpm/releases/download/v2.41.3/nfpm_2.41.3_Linux_x86_64.tar.gz | tar -xz -C /usr/local/bin nfpm
+      - name: Package
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          [[ "$GITHUB_REF_TYPE" == tag ]] || version="0.0.0+${GITHUB_SHA::7}"
+          mkdir dist
+          for fmt in deb rpm archlinux; do
+            VERSION="$version" nfpm package -f packaging/nfpm/nfpm.yaml -p "$fmt" -t dist/
+          done
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: dist/*
+
+  experimental:
+    name: Experimental ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS (arm64)
+            runner: macos-14
+            asset: modtrak-experimental-macos-arm64.tar.gz
+          - name: Windows (x64)
+            runner: windows-latest
+            asset: modtrak-experimental-windows-x64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        shell: bash
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal
+          rustup default "$channel"
+      - name: Build
+        run: cargo build --release --locked --bin modtrak
+      - name: Package (Unix)
+        if: runner.os != 'Windows'
+        run: tar -czf "${{ matrix.asset }}" -C target/release modtrak -C ../.. LICENSE THIRD_PARTY_NOTICES.md
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path target/release/modtrak.exe, LICENSE, THIRD_PARTY_NOTICES.md -DestinationPath "${{ matrix.asset }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: experimental-${{ runner.os }}
+          path: ${{ matrix.asset }}
+
+  publish:
+    name: Publish GitHub Release
+    needs: [linux, experimental]
+    if: always() && needs.linux.result == 'success' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true
+          body: |
+            Linux packages (`.deb`, `.rpm`, `.pkg.tar.zst`) are built against an Ubuntu 20.04 baseline.
+            macOS and Windows archives (`*-experimental-*`) are **experimental** and untested.
