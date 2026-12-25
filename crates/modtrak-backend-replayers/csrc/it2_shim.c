@@ -512,7 +512,7 @@ void modtrak_it2_set_dsp(
     modtrak_it2_pitch_factor = (pitch_factor > 0.0) ? pitch_factor : 1.0;
     modtrak_it2_rebuild_bpm_table(modtrak_it2_tempo_factor);
     if (DriverSetTempo != NULL) {
-        DriverSetTempo(Song.Tempo);
+        DriverSetTempo((uint8_t)Song.Tempo);
     }
     for (uint32_t i = 0; i < MAX_SLAVE_CHANNELS; i++) {
         if (sChn[i].Flags & SF_CHAN_ON) {

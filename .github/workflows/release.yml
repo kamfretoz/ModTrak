@@ -47,6 +47,7 @@ jobs:
         run: |
           curl -fsSL https://github.com/goreleaser/nfpm/releases/download/v2.41.3/nfpm_2.41.3_Linux_x86_64.tar.gz | tar -xz -C /usr/local/bin nfpm
       - name: Package
+        shell: bash
         run: |
           version="${GITHUB_REF_NAME#v}"
           [[ "$GITHUB_REF_TYPE" == tag ]] || version="0.0.0+${GITHUB_SHA::7}"
@@ -92,11 +93,11 @@ jobs:
         run: cargo build --release --locked --bin modtrak
       - name: Package (Unix)
         if: runner.os != 'Windows'
-        run: tar -czf "${{ matrix.asset }}" -C target/release modtrak -C ../.. LICENSE THIRD_PARTY_NOTICES.md
+        run: tar -czf "${{ matrix.asset }}" -C target/release-fat modtrak -C ../.. LICENSE
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Compress-Archive -Path target/release/modtrak.exe, LICENSE, THIRD_PARTY_NOTICES.md -DestinationPath "${{ matrix.asset }}"
+        run: Compress-Archive -Path target/release-fat/modtrak.exe, LICENSE -DestinationPath "${{ matrix.asset }}"
       - uses: actions/upload-artifact@v4
         with:
           name: experimental-${{ runner.os }}
