@@ -2,7 +2,7 @@
 pkgname=modtrak-git
 pkgver=0.1.0
 pkgrel=1
-pkgdesc='Terminal tracker and Standard MIDI music player'
+pkgdesc='Just a fancy-looking TUI tracker and MIDI player'
 arch=('x86_64' 'aarch64')
 url='https://github.com/kamfretoz/ModTrak'
 license=('MIT' 'BSD-3-Clause' 'MPL-2.0')
@@ -29,5 +29,6 @@ package() {
     cd "$srcdir/ModTrak"
     install -Dm755 target/release/modtrak "$pkgdir/usr/bin/modtrak"
     install -Dm644 packaging/desktop/modtrak.desktop "$pkgdir/usr/share/applications/modtrak.desktop"
+    install -Dm644 packaging/metainfo/io.github.kamfretoz.ModTrak.metainfo.xml "$pkgdir/usr/share/metainfo/io.github.kamfretoz.ModTrak.metainfo.xml"
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

@@ -4,7 +4,7 @@ platform: linux
 version: ${VERSION}
 section: sound
 maintainer: KamFretoZ <14798312+kamfretoz@users.noreply.github.com>
-description: Terminal tracker and Standard MIDI music player
+description: Just a fancy-looking TUI tracker and MIDI player
 homepage: https://github.com/kamfretoz/ModTrak
 license: MIT
 contents:
@@ -14,6 +14,8 @@ contents:
       mode: 0755
   - src: packaging/desktop/modtrak.desktop
     dst: /usr/share/applications/modtrak.desktop
+  - src: packaging/metainfo/io.github.kamfretoz.ModTrak.metainfo.xml
+    dst: /usr/share/metainfo/io.github.kamfretoz.ModTrak.metainfo.xml
   - src: LICENSE
     dst: /usr/share/licenses/modtrak/LICENSE
 # Runtime library names differ per distro family.
