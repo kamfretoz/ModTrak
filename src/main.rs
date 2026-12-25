@@ -1,3 +1,5 @@
+#![cfg_attr(debug_assertions, deny(warnings))]
+
 use std::{
     env,
     io::{self, IsTerminal, Stdout},
@@ -303,7 +305,7 @@ impl Drop for TerminalSession {
     }
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn fd_is_fifo(fd: rustix::fd::BorrowedFd<'_>) -> bool {
     let Ok(stat) = rustix::fs::fstat(fd) else {
         return false;
@@ -311,7 +313,7 @@ fn fd_is_fifo(fd: rustix::fd::BorrowedFd<'_>) -> bool {
     rustix::fs::FileType::from_raw_mode(stat.st_mode) == rustix::fs::FileType::Fifo
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn terminal_launch_prefix(term_bin: &str) -> &'static [&'static str] {
     let name = std::path::Path::new(term_bin)
         .file_name()
@@ -325,7 +327,7 @@ fn terminal_launch_prefix(term_bin: &str) -> &'static [&'static str] {
     }
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn candidate_terminals(desktop: Option<&str>, env_terminal: Option<&str>) -> Vec<String> {
     let mut out = Vec::new();
     let mut push_unique = |item: &str| {

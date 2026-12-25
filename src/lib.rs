@@ -1,3 +1,5 @@
+#![cfg_attr(debug_assertions, deny(warnings))]
+
 pub mod analysis;
 pub mod app;
 pub mod audio;

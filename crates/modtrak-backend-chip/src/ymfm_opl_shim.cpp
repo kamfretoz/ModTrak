@@ -348,8 +348,8 @@ struct YmfmYm2612State final : public ymfm::ymfm_interface {
         primed = false;
         prev = {};
         curr = {};
-        std::fill(std::begin(prev_ch), std::end(prev_ch), 0);
-        std::fill(std::begin(curr_ch), std::end(curr_ch), 0);
+        std::fill(std::begin(prev_ch), std::end(prev_ch), int16_t{0});
+        std::fill(std::begin(curr_ch), std::end(curr_ch), int16_t{0});
         chip.reset();
     }
 };
@@ -415,8 +415,8 @@ struct YmfmYm2413State final : public ymfm::ymfm_interface {
         primed = false;
         prev = {};
         curr = {};
-        std::fill(std::begin(prev_ch), std::end(prev_ch), 0);
-        std::fill(std::begin(curr_ch), std::end(curr_ch), 0);
+        std::fill(std::begin(prev_ch), std::end(prev_ch), int16_t{0});
+        std::fill(std::begin(curr_ch), std::end(curr_ch), int16_t{0});
         chip.reset();
     }
 };
@@ -512,7 +512,7 @@ void modtrak_ymfm_ym2612_generate(
         *out_l = 0;
         *out_r = 0;
         if (out_ch6) {
-            std::fill(out_ch6, out_ch6 + 6, 0);
+            std::fill(out_ch6, out_ch6 + 6, int16_t{0});
         }
     }
 }
@@ -599,7 +599,7 @@ void modtrak_ymfm_ym2413_generate(
         *out_l = 0;
         *out_r = 0;
         if (out_ch9) {
-            std::fill(out_ch9, out_ch9 + 9, 0);
+            std::fill(out_ch9, out_ch9 + 9, int16_t{0});
         }
     }
 }

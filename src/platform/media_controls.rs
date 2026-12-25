@@ -726,7 +726,7 @@ mod platform {
     };
 
     use block2::RcBlock;
-    use objc2::{rc::Retained, runtime::AnyObject};
+    use objc2::{Message, rc::Retained, runtime::AnyObject};
     use objc2_foundation::{NSMutableDictionary, NSNumber, NSString};
     use objc2_media_player::{
         MPChangePlaybackPositionCommandEvent, MPMediaItemPropertyArtist,

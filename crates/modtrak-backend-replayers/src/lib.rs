@@ -1,4 +1,5 @@
 //! Standalone per-tracker module replayers (`pt2-clone`, `ft2play`, `st3play`, `it2play`).
+#![cfg_attr(debug_assertions, deny(warnings))]
 #![allow(unsafe_code)]
 
 mod common;

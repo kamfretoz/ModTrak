@@ -67,13 +67,22 @@ fn apply_shim_warnings(build: &mut cc::Build) {
 }
 
 fn configure_common(build: &mut cc::Build, ymfm_root: &Path, ymfmidi_root: &Path, is_shim: bool) {
-    build
-        .cpp(true)
-        .include(ymfm_root.join("src"))
-        .include(ymfmidi_root.join("src"));
-    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+    let ymfm_inc = ymfm_root.join("src");
+    let ymfmidi_inc = ymfmidi_root.join("src");
+    let is_msvc = std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
+    build.cpp(true);
+    if is_msvc && is_shim {
+        build.flag("/external:W0");
+        build.flag("/external:templates-");
+        build.flag(format!("/external:I{}", ymfm_inc.display()));
+        build.flag(format!("/external:I{}", ymfmidi_inc.display()));
+    } else {
+        build.include(&ymfm_inc).include(&ymfmidi_inc);
+    }
+    if is_msvc {
         build.define("_CRT_SECURE_NO_WARNINGS", None);
         build.flag("/std:c++17");
+        build.flag("/EHsc");
         build.flag("/GR-");
     } else {
         build.flag_if_supported("-std=c++17");

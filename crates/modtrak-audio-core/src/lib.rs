@@ -1,3 +1,5 @@
+#![cfg_attr(debug_assertions, deny(warnings))]
+
 pub mod assets;
 pub mod chip;
 pub mod dsp;

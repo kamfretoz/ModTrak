@@ -27,7 +27,7 @@ jobs:
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends \
             build-essential lld pkg-config libasound2-dev ca-certificates curl git
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Install Rust toolchain
@@ -45,8 +45,9 @@ jobs:
         run: objdump -T target/release/modtrak | grep -oE 'GLIBC_[0-9.]+|GLIBCXX_[0-9.]+' | sort -Vu | tail -n 3
       - name: Install nfpm
         run: |
-          curl -fsSL https://github.com/goreleaser/nfpm/releases/download/v2.41.3/nfpm_2.41.3_Linux_x86_64.tar.gz | tar -xz -C /usr/local/bin nfpm
+          curl -fsSL https://github.com/goreleaser/nfpm/releases/download/v2.49.2/nfpm_2.49.2_Linux_x86_64.tar.gz | tar -xz -C /usr/local/bin nfpm
       - name: Package
+        shell: bash
         run: |
           version="${GITHUB_REF_NAME#v}"
           [[ "$GITHUB_REF_TYPE" == tag ]] || version="0.0.0+${GITHUB_SHA::7}"
@@ -55,7 +56,7 @@ jobs:
             VERSION="$version" nfpm package -f packaging/nfpm/nfpm.yaml -p "$fmt" -t dist/
           done
           ls -l dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: linux-packages
           path: dist/*
@@ -75,7 +76,7 @@ jobs:
             runner: windows-latest
             asset: modtrak-experimental-windows-x64.zip
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Install Rust toolchain
@@ -92,12 +93,12 @@ jobs:
         run: cargo build --release --locked --bin modtrak
       - name: Package (Unix)
         if: runner.os != 'Windows'
-        run: tar -czf "${{ matrix.asset }}" -C target/release modtrak -C ../.. LICENSE THIRD_PARTY_NOTICES.md
+        run: tar -czf "${{ matrix.asset }}" -C target/release-fat modtrak -C ../.. LICENSE
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Compress-Archive -Path target/release/modtrak.exe, LICENSE, THIRD_PARTY_NOTICES.md -DestinationPath "${{ matrix.asset }}"
-      - uses: actions/upload-artifact@v4
+        run: Compress-Archive -Path target/release-fat/modtrak.exe, LICENSE -DestinationPath "${{ matrix.asset }}"
+      - uses: actions/upload-artifact@v6
         with:
           name: experimental-${{ runner.os }}
           path: ${{ matrix.asset }}
@@ -110,11 +111,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           path: artifacts
           merge-multiple: true
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: artifacts/*
           generate_release_notes: true

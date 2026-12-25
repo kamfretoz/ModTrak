@@ -30,6 +30,4 @@ package() {
     install -Dm755 target/release/modtrak "$pkgdir/usr/bin/modtrak"
     install -Dm644 packaging/desktop/modtrak.desktop "$pkgdir/usr/share/applications/modtrak.desktop"
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
-    install -d "$pkgdir/usr/share/licenses/$pkgname/licenses"
-    install -Dm644 licenses/* "$pkgdir/usr/share/licenses/$pkgname/licenses/"
 }

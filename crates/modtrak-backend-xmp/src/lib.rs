@@ -1,4 +1,5 @@
 //! Worker-thread-owned libxmp backend.
+#![cfg_attr(debug_assertions, deny(warnings))]
 #![allow(unsafe_code)]
 
 use std::{

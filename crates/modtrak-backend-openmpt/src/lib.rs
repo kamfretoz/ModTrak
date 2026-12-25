@@ -1,4 +1,5 @@
 //! Worker-thread-owned libopenmpt backend.
+#![cfg_attr(debug_assertions, deny(warnings))]
 
 mod openmpt_ffi;
 

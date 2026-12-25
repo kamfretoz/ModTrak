@@ -16,11 +16,6 @@ contents:
     dst: /usr/share/applications/modtrak.desktop
   - src: LICENSE
     dst: /usr/share/licenses/modtrak/LICENSE
-  - src: THIRD_PARTY_NOTICES.md
-    dst: /usr/share/licenses/modtrak/THIRD_PARTY_NOTICES.md
-  - src: licenses/
-    dst: /usr/share/licenses/modtrak/licenses/
-    type: tree
 # Runtime library names differ per distro family.
 overrides:
   deb:

@@ -1,4 +1,5 @@
 //! Worker-thread-owned ymfmidi / ymfm OPL3 FM MIDI backend.
+#![cfg_attr(debug_assertions, deny(warnings))]
 #![allow(unsafe_code)]
 
 use std::{

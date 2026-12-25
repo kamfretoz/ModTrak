@@ -1,4 +1,5 @@
 //! Chiptune & Retro Computer Decoder Backend for ModTrak.
+#![cfg_attr(debug_assertions, deny(warnings))]
 
 mod gbs;
 mod hvl;

@@ -1,4 +1,5 @@
 //! Worker-thread-owned rustySynth-ext SoundFont (.sf2 / .sf3) MIDI backend.
+#![cfg_attr(debug_assertions, deny(warnings))]
 #![forbid(unsafe_code)]
 
 use std::{

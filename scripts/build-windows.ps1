@@ -445,7 +445,7 @@ try {
                 Copy-Item -LiteralPath $dllPath -Destination $resolvedOutDir -Force
             }
         }
-        foreach ($docFile in @('README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md')) {
+        foreach ($docFile in @('README.md', 'LICENSE')) {
             $docPath = Join-Path $repoRoot $docFile
             if (Test-Path -LiteralPath $docPath) {
                 Copy-Item -LiteralPath $docPath -Destination $resolvedOutDir -Force
