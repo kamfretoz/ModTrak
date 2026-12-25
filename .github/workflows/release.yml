@@ -65,7 +65,7 @@ jobs:
       matrix:
         include:
           - name: macOS (arm64)
-            runner: macos-14
+            runner: macos-latest
             asset: modtrak-experimental-macos-arm64.tar.gz
           - name: Windows (x64)
             runner: windows-latest

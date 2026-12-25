@@ -145,7 +145,7 @@ bool loadMusicFromData(const uint8_t *data, uint32_t dataLength); // .XM/.MOD/.F
 bool loadMusic(const char *filename); // .XM/.MOD/.FT
 void freeMusic(void);
 bool startMusic(void);
-void stopMusic();
+void stopMusic(void);
 void pauseMusic(void);
 void resumeMusic(void);
 void setMasterVol(int32_t v); // 0..256
