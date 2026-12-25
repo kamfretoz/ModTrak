@@ -40,9 +40,9 @@ jobs:
           shared-key: linux-ubuntu-20.04
           save-if: true
       - name: Build
-        run: cargo build --release --locked --bin modtrak
+        run: cargo build --profile release-fat --locked --bin modtrak
       - name: Check glibc baseline
-        run: objdump -T target/release/modtrak | grep -oE 'GLIBC_[0-9.]+|GLIBCXX_[0-9.]+' | sort -Vu | tail -n 3
+        run: objdump -T target/release-fat/modtrak | grep -oE 'GLIBC_[0-9.]+|GLIBCXX_[0-9.]+' | sort -Vu | tail -n 3
       - name: Install nfpm
         run: |
           curl -fsSL https://github.com/goreleaser/nfpm/releases/download/v2.41.3/nfpm_2.41.3_Linux_x86_64.tar.gz | tar -xz -C /usr/local/bin nfpm
@@ -90,7 +90,7 @@ jobs:
           shared-key: ${{ runner.os }}-${{ runner.arch }}
           save-if: true
       - name: Build
-        run: cargo build --release --locked --bin modtrak
+        run: cargo build --profile release-fat --locked --bin modtrak
       - name: Package (Unix)
         if: runner.os != 'Windows'
         run: tar -czf "${{ matrix.asset }}" -C target/release-fat modtrak -C ../.. LICENSE

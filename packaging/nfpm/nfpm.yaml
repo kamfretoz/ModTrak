@@ -8,7 +8,7 @@ description: Terminal tracker and Standard MIDI music player
 homepage: https://github.com/kamfretoz/ModTrak
 license: MIT
 contents:
-  - src: target/release/modtrak
+  - src: target/release-fat/modtrak
     dst: /usr/bin/modtrak
     file_info:
       mode: 0755
