@@ -1346,7 +1346,7 @@ fn render_clock_meter_row(
     };
     let lut = meter_lut();
     for i in 0..bar_w {
-        let ch = if i < filled { "▪" } else { "░" };
+        let ch = "▪";
         let color = if i < filled {
             let t = (i + 1) as f32 / bar_w.max(1) as f32;
             let idx = ((t * (lut.len() - 1) as f32).round() as usize).min(lut.len() - 1);
