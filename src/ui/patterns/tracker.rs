@@ -927,7 +927,9 @@ fn render_rows(
 ) {
     let ascii = ctx.flags.ascii;
     let selected_row = state.row.min(grid.row_count - 1);
-    let half = grid.body_height / 2;
+    let first_row = selected_row
+        .saturating_sub(grid.body_height / 2)
+        .min(grid.row_count.saturating_sub(grid.body_height));
     let three_digit = grid.row_count > 100;
 
     let audible_row = ctx
@@ -937,19 +939,11 @@ fn render_rows(
     let row_highlight_w = grid.pane_x.min(area.width);
 
     for y in 0..grid.body_height {
-        let row_y = grid.body_top + y as u16;
-        let Some(row_index) = (selected_row + y).checked_sub(half) else {
-            if grid.table && selected_row + y + 1 == half {
-                render_pattern_boundary(frame, area, row_y, grid, true, ascii);
-            }
-            continue;
-        };
+        let row_index = first_row + y;
         if row_index >= grid.row_count {
-            if grid.table && row_index == grid.row_count {
-                render_pattern_boundary(frame, area, row_y, grid, false, ascii);
-            }
-            continue;
+            break;
         }
+        let row_y = grid.body_top + y as u16;
         let playing = audible_row == Some(row_index);
         let is_bar = row_index.is_multiple_of(16);
         let is_beat = row_index.is_multiple_of(4);
@@ -1537,41 +1531,6 @@ fn render_channel_scope_strip(
     *y_cursor += 1;
 }
 
-fn render_pattern_boundary(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    row_y: u16,
-    grid: &GridLayout,
-    is_top: bool,
-    ascii: bool,
-) {
-    let h_rule = if ascii { "-" } else { "─" };
-    let tee = if ascii {
-        "+"
-    } else if is_top {
-        "┬"
-    } else {
-        "┴"
-    };
-    let end_x = grid.pane_x.min(area.width);
-    for x in 0..end_x {
-        let is_col_sep = x == grid.row_label - 1
-            || (grid.global_w > 0 && x == grid.row_w - 1)
-            || ((x >= grid.row_w)
-                && (0..grid.channels.len().saturating_sub(1))
-                    .any(|i| grid.row_w + (i as u16 + 1) * grid.column_width - 1 == x));
-        line(
-            frame,
-            area,
-            x,
-            row_y,
-            if is_col_sep { tee } else { h_rule },
-            EMPTY_CELL,
-            ascii,
-        );
-    }
-}
-
 fn format_tracker_pitch(pitch: u8) -> String {
     let name = super::PITCHES[usize::from(pitch % 12)];
     let oct = pitch / 12;
@@ -1717,21 +1676,11 @@ fn render_trigger_pane(
         y += 1;
     }
 
-    // Stop the sidebar divider cleanly where both the pattern body and active list end.
-    let selected_row = state.row.min(grid.row_count.saturating_sub(1));
-    let half = grid.body_height / 2;
-    let pattern_end_y = grid
+    let visible_rows_end = grid
         .body_top
-        .saturating_add(
-            u16::try_from(
-                grid.row_count
-                    .saturating_add(half)
-                    .saturating_sub(selected_row),
-            )
-            .unwrap_or(u16::MAX),
-        )
+        .saturating_add(u16::try_from(grid.row_count.min(grid.body_height)).unwrap_or(u16::MAX))
         .min(bottom_y);
-    let divider_end_y = pattern_end_y.max(y).min(bottom_y);
+    let divider_end_y = visible_rows_end.max(y).min(bottom_y);
     let join_right = if ascii { "+" } else { "┤" };
     let cross = if ascii { "+" } else { "┼" };
     for dy in top_y..divider_end_y {
@@ -1740,24 +1689,10 @@ fn render_trigger_pane(
                 join_right
             } else if !extended && grid.table && dy == grid.y_cursor + 2 {
                 cross
-            } else if grid.table && pattern_end_y < bottom_y && dy == pattern_end_y {
-                join_right
             } else {
                 v_rule(ascii)
             };
         line(frame, area, grid.pane_x, dy, sym, DIVIDER, ascii);
-    }
-    if grid.table && pattern_end_y < bottom_y && divider_end_y == pattern_end_y {
-        let corner = if ascii { "+" } else { "┘" };
-        line(
-            frame,
-            area,
-            grid.pane_x,
-            pattern_end_y,
-            corner,
-            EMPTY_CELL,
-            ascii,
-        );
     }
 }
 
