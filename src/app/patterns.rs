@@ -27,7 +27,7 @@ pub struct TimelineUi {
     pub error: Option<String>,
     pending: Option<(u64, PathBuf, Option<u64>)>,
     requested: Option<(TrackerRequest, Instant)>,
-    viewport_cache: Vec<TrackerViewport>,
+    pub(crate) viewport_cache: Vec<TrackerViewport>,
     prefetched: Vec<(TrackerRequest, Instant)>,
     note_dots_pos: Option<(u64, usize, usize)>,
     note_dots_pos_at: Option<Instant>,
@@ -406,9 +406,7 @@ impl App {
                 self.timeline.requested = Some((request, now));
             }
         }
-        if self.timeline.viewport.is_some()
-            && (self.timeline.state.follow || matches!(snapshot.state, State::Playing))
-        {
+        if self.timeline.viewport.is_some() {
             self.prefetch_adjacent_viewports(PrefetchContext {
                 area,
                 generation,
@@ -425,7 +423,9 @@ impl App {
         self.timeline
             .prefetched
             .retain(|(_, at)| ctx.now.duration_since(*at) < PREFETCH_RETRY);
-        if let Some(rc) = ctx.row_count {
+        if let Some(rc) = ctx.row_count
+            && rc > ctx.request.rows
+        {
             let next_row = self.timeline.state.row + 1;
             if next_row < rc {
                 let next_row_req = self.timeline.state.tracker_request_at(
@@ -441,9 +441,30 @@ impl App {
                 }
             }
         }
-        let next_order = ctx.request.order + 1;
-        if next_order < ctx.orders {
-            let next_order_req = self.timeline.state.tracker_request_at(
+        // Continuous cross-order scrolling needs enough cached rows both ahead and behind
+        // to fill the viewport height (even when clamped at song start/end).
+        const MAX_PREFETCH_SPAN: usize = 4;
+        let need_rows = usize::from(ctx.area.height).max(32);
+
+        let mut ahead_rows = 0usize;
+        for step in 1..=MAX_PREFETCH_SPAN {
+            let next_order = ctx.request.order + step;
+            if next_order >= ctx.orders {
+                break;
+            }
+            if let Some(cached_rc) = self.cached_full_order_rows(
+                ctx.generation,
+                next_order,
+                ctx.request.first_channel,
+                ctx.request.channels,
+            ) {
+                ahead_rows += cached_rc.saturating_add(1);
+                if ahead_rows >= need_rows {
+                    break;
+                }
+                continue;
+            }
+            let req = self.timeline.state.tracker_request_at(
                 ctx.area,
                 next_order,
                 0,
@@ -451,8 +472,62 @@ impl App {
                 None,
                 ctx.channels,
             );
-            self.queue_prefetch(ctx.generation, next_order_req, ctx.now);
+            self.queue_prefetch(ctx.generation, req, ctx.now);
+            if ahead_rows > 0 {
+                break;
+            }
         }
+
+        let mut behind_rows = 0usize;
+        for step in 1..=MAX_PREFETCH_SPAN {
+            let Some(prev_order) = ctx.request.order.checked_sub(step) else {
+                break;
+            };
+            if let Some(cached_rc) = self.cached_full_order_rows(
+                ctx.generation,
+                prev_order,
+                ctx.request.first_channel,
+                ctx.request.channels,
+            ) {
+                behind_rows += cached_rc.saturating_add(1);
+                if behind_rows >= need_rows {
+                    break;
+                }
+                continue;
+            }
+            let req = self.timeline.state.tracker_request_at(
+                ctx.area,
+                prev_order,
+                0,
+                ctx.orders,
+                None,
+                ctx.channels,
+            );
+            self.queue_prefetch(ctx.generation, req, ctx.now);
+            if behind_rows > 0 {
+                break;
+            }
+        }
+    }
+
+    fn cached_full_order_rows(
+        &self,
+        generation: u64,
+        order: usize,
+        first_channel: usize,
+        channels: usize,
+    ) -> Option<usize> {
+        self.timeline
+            .viewport_cache
+            .iter()
+            .find(|v| {
+                v.generation == generation
+                    && v.request.order == order
+                    && v.request.first_row == 0
+                    && v.request.first_channel == first_channel
+                    && v.request.channels >= channels
+            })
+            .and_then(|v| v.row_count)
     }
 
     fn queue_prefetch(&mut self, generation: u64, request: TrackerRequest, now: Instant) {

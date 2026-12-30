@@ -52,6 +52,7 @@ pub(in crate::ui) struct TimelinePanelView<'a> {
     pub user_ab_loop: bool,
     pub midi_backend: Option<modtrak_audio_core::MidiBackendId>,
     pub soundfont_info: Option<&'a modtrak_audio_core::midi::SoundFontInfo>,
+    pub cached_viewports: &'a [TrackerViewport],
     pub gfx: Option<&'a mut crate::ui::PixelTarget<'a>>,
 }
 
@@ -210,6 +211,7 @@ pub(in crate::ui) fn render<'a>(
         global_volume: pos.and_then(|p| p.global_volume),
         midi_backend: view.midi_backend,
         soundfont_info: view.soundfont_info,
+        cached_viewports: view.cached_viewports,
     };
 
     if matches!(source, TimelineSource::Unavailable) {
@@ -409,11 +411,19 @@ fn build_chrome(
             let has_volume = super::tracker_view::format_has_volume_column(
                 meta.map_or("", |m| m.extra.format_short.as_str()),
             );
+            let has_pane_content = !view.channel_telemetry.is_empty()
+                || !view.channel_scopes.is_empty()
+                || meta.is_some_and(|m| {
+                    m.instruments
+                        .iter()
+                        .chain(&m.samples)
+                        .any(|s| !s.trim().is_empty())
+                });
             let sidebar_shown = super::tracker_view::sidebar_visible(
                 state.layout,
                 view.density,
                 inner.width,
-                !view.channel_telemetry.is_empty(),
+                has_pane_content,
                 total_ch,
                 has_volume,
             );

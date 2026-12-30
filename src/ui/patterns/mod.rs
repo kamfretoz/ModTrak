@@ -56,6 +56,7 @@ pub(crate) struct TrackerExtras<'a> {
     pub global_volume: Option<u16>,
     pub midi_backend: Option<modtrak_audio_core::MidiBackendId>,
     pub soundfont_info: Option<&'a modtrak_audio_core::midi::SoundFontInfo>,
+    pub cached_viewports: &'a [TrackerViewport],
 }
 
 const WINDOWS: [f64; 5] = [4.0, 8.0, 16.0, 32.0, 64.0];
@@ -512,10 +513,16 @@ impl TimelineState {
         } else {
             3
         };
-        let rows = usize::from(area.height.saturating_sub(overhead)).max(1);
-        let first_row = row
-            .saturating_sub(rows / 2)
-            .min(row_count.unwrap_or(usize::MAX).saturating_sub(rows));
+        let visible_rows = usize::from(area.height.saturating_sub(overhead)).max(1);
+        // Fetch complete normal-length patterns (<= 256 rows) in one request so cached orders
+        // serve continuous cross-order scrolling with zero per-row IPC churn.
+        let rows = visible_rows.max(256);
+        let first_row = if row_count.is_none_or(|rc| rc <= rows) {
+            0
+        } else {
+            row.saturating_sub(rows / 2)
+                .min(row_count.unwrap_or(usize::MAX).saturating_sub(rows))
+        };
         let first_channel = if self.channel_fold && channel_count > 8 {
             0
         } else {

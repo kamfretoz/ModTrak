@@ -8,7 +8,7 @@ use std::{
 use crate::audio::tracker::CHANNEL_SCOPE_SAMPLES;
 use ratatui::{
     Frame,
-    layout::{Constraint, Flex, Layout, Rect},
+    layout::{Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
 };
 
@@ -63,6 +63,15 @@ const FX_VOL_SOFT: Color = tint_from_surface(PLAYING, 86, 100);
 const FX_PAN_SOFT: Color = tint_from_surface(FOCUS, 86, 100);
 const FX_PIT_SOFT: Color = tint_from_surface(WARNING, 84, 100);
 const FX_GEN_SOFT: Color = tint_from_surface(INFO, 86, 100);
+const ADJ_NOTE: Color = tint_from_surface(TEXT, 48, 100);
+const ADJ_INST: Color = tint_from_surface(MUTED, 62, 100);
+const ADJ_VOL: Color = tint_from_surface(PLAYING, 48, 100);
+const ADJ_PAN: Color = tint_from_surface(FOCUS, 48, 100);
+const ADJ_PIT: Color = tint_from_surface(WARNING, 46, 100);
+const ADJ_GEN: Color = tint_from_surface(INFO, 48, 100);
+const ADJ_GLB: Color = tint_from_surface(ERROR, 50, 100);
+const ADJ_EMPTY: Color = tint_from_surface(DIVIDER, 35, 100);
+const ADJ_DIV_LABEL: Color = tint_from_surface(INFO, 76, 100);
 
 const fn row_label_width(row_count: usize) -> u16 {
     if row_count > 100 { 6 } else { 5 }
@@ -85,14 +94,14 @@ pub(super) fn format_has_volume_column(format_short: &str) -> bool {
 /// Per-channel width bounds `(min, ideal, flex_max)` derived from active fields.
 const fn col_bounds(layout: TrackerLayout, has_volume: bool) -> (u16, u16, u16) {
     match layout {
-        TrackerLayout::Compact => (9, 13, 19),
-        TrackerLayout::Standard => (13, 20, 26),
-        TrackerLayout::Detailed if has_volume => (17, 24, 30),
-        TrackerLayout::Detailed => (13, 20, 26),
+        TrackerLayout::Compact => (9, 14, 20),
+        TrackerLayout::Standard => (13, 20, 28),
+        TrackerLayout::Detailed if has_volume => (17, 24, 32),
+        TrackerLayout::Detailed => (13, 20, 28),
     }
 }
 
-/// Content-derived `(min_pane, max_pane)` width bounds for the `ACTIVE` sidebar.
+/// Content-derived `(min_pane, ideal_pane)` width bounds for the adaptive right workspace.
 fn pane_bounds(max_asset_name: usize) -> (u16, u16) {
     let extras_w = (SIDEBAR_VU_W + 2) + (SIDEBAR_PAN_W + 2);
     if max_asset_name == 0 {
@@ -102,8 +111,8 @@ fn pane_bounds(max_asset_name: usize) -> (u16, u16) {
         let name_min = u16::try_from(max_asset_name.clamp(6, 12)).unwrap_or(12);
         let name_ideal = u16::try_from(max_asset_name.clamp(8, 22)).unwrap_or(22);
         let min_pane = SIDEBAR_CHROME_W + SIDEBAR_CORE_W + 1 + name_min;
-        let max_pane = SIDEBAR_CHROME_W + SIDEBAR_CORE_W + 1 + name_ideal + extras_w;
-        (min_pane, max_pane)
+        let ideal_pane = SIDEBAR_CHROME_W + SIDEBAR_CORE_W + 1 + name_ideal + extras_w;
+        (min_pane, ideal_pane)
     }
 }
 
@@ -112,20 +121,67 @@ pub(super) fn sidebar_visible(
     layout: TrackerLayout,
     density: crate::persistence::UiDensity,
     area_width: u16,
-    has_telemetry: bool,
+    has_pane_content: bool,
     total_ch: usize,
     has_volume: bool,
 ) -> bool {
-    if layout != TrackerLayout::Detailed
-        || density == crate::persistence::UiDensity::Compact
-        || !has_telemetry
-    {
+    if density == crate::persistence::UiDensity::Compact || !has_pane_content {
         return false;
     }
-    let (min_col, _, _) = col_bounds(layout, has_volume);
-    let min_channels = u16::try_from(total_ch.clamp(1, 4)).unwrap_or(4);
+    let (min_col, _, flex_max_col) = col_bounds(layout, has_volume);
     let min_pane = SIDEBAR_CHROME_W + SIDEBAR_CORE_W + SIDEBAR_VOL_W;
-    area_width >= DEFAULT_ROW_LABEL + min_channels.saturating_mul(min_col) + min_pane
+    if layout == TrackerLayout::Detailed {
+        let min_channels = u16::try_from(total_ch.clamp(1, 4)).unwrap_or(4);
+        area_width >= DEFAULT_ROW_LABEL + min_channels.saturating_mul(min_col) + min_pane
+    } else {
+        // In Compact/Standard, automatically promote the adaptive workspace once every channel
+        // reaches comfortable max width and genuine surplus width remains.
+        let ch_u16 = u16::try_from(total_ch.max(1)).unwrap_or(u16::MAX);
+        area_width
+            >= DEFAULT_ROW_LABEL
+                .saturating_add(ch_u16.saturating_mul(flex_max_col))
+                .saturating_add(min_pane)
+    }
+}
+
+/// Computes full-bleed right workspace width so `grid_w + pane_w == area_width` always,
+/// while keeping the pattern grid visually dominant (>= 55% of width).
+fn compute_pane_width(
+    area_width: u16,
+    row_w: u16,
+    vis_u16: u16,
+    bounds: (u16, u16, u16),
+    pane_range: (u16, u16),
+) -> u16 {
+    let (min_col, ideal_col, flex_max_col) = bounds;
+    let (min_pane, ideal_pane) = pane_range;
+    let grid_min = row_w.saturating_add(vis_u16.saturating_mul(min_col));
+    let grid_ideal = row_w.saturating_add(vis_u16.saturating_mul(ideal_col));
+    let grid_max = row_w.saturating_add(vis_u16.saturating_mul(flex_max_col));
+    let max_avail_pane = area_width.saturating_sub(grid_min);
+    if max_avail_pane < min_pane {
+        return 0;
+    }
+    let ratio_cap = ((u32::from(area_width) * 45) / 100) as u16;
+    let hard_max_pane = max_avail_pane.min(ratio_cap.max(min_pane));
+    if area_width <= grid_ideal.saturating_add(min_pane) {
+        return min_pane.min(hard_max_pane);
+    }
+    if area_width >= grid_max.saturating_add(ideal_pane) {
+        return area_width
+            .saturating_sub(grid_max)
+            .clamp(min_pane, hard_max_pane);
+    }
+    let spare = area_width.saturating_sub(grid_ideal.saturating_add(min_pane));
+    let pane_grow = ideal_pane.saturating_sub(min_pane);
+    let grid_grow = grid_max.saturating_sub(grid_ideal);
+    let total_grow = pane_grow.saturating_add(grid_grow);
+    let add = if total_grow == 0 {
+        0
+    } else {
+        ((u32::from(spare) * u32::from(pane_grow)) / u32::from(total_grow)) as u16
+    };
+    min_pane.saturating_add(add).min(hard_max_pane)
 }
 
 pub(super) fn channel_layout(
@@ -249,7 +305,6 @@ pub(super) fn render(
     let row_w = row_label + global_w;
 
     let has_volume = format_has_volume_column(ctx.extras.map_or("", |e| e.format_short));
-    let has_pane_data = ctx.extras.is_some_and(|e| !e.channel_telemetry.is_empty());
     let max_asset_name = ctx.extras.map_or(0usize, |e| {
         let list = if !e.instrument_names.is_empty() {
             e.instrument_names
@@ -261,6 +316,9 @@ pub(super) fn render(
             .max()
             .unwrap_or(0)
     });
+    let has_pane_data = ctx.extras.is_some_and(|e| {
+        !e.channel_telemetry.is_empty() || !e.channel_scopes.is_empty() || max_asset_name > 0
+    });
     let show_pane = sidebar_visible(
         state.layout,
         ctx.flags.density,
@@ -269,11 +327,12 @@ pub(super) fn render(
         total_ch,
         has_volume,
     );
-    let (min_pane, max_pane) = if show_pane {
+    let pane_range = if show_pane {
         pane_bounds(max_asset_name)
     } else {
         (0, 0)
     };
+    let (min_pane, _) = pane_range;
     let remaining_ch = if state.channel_fold && total_ch > 8 {
         count
     } else {
@@ -289,32 +348,13 @@ pub(super) fn render(
         select_visible_channels(state, view, ctx, count, total_ch, max_visible, selected);
     let visible_channels = channels.len().max(1);
     let vis_u16 = u16::try_from(visible_channels).unwrap_or(u16::MAX);
-    let (min_col, ideal_col, flex_max_col) = col_bounds(layout, has_volume);
+    let bounds = col_bounds(layout, has_volume);
+    let (min_col, _, _) = bounds;
 
-    // Combine flex column scaling, adaptive sidebar expansion, and Flex::Center via Ratatui Layout.
-    let grid_max = row_w.saturating_add(vis_u16.saturating_mul(flex_max_col));
-    let content_max = grid_max.saturating_add(max_pane);
-    let [canvas] = Layout::horizontal([Constraint::Max(content_max)])
-        .flex(Flex::Center)
-        .areas(area);
-
+    // Full-bleed edge-to-edge canvas: zero left/right deadzones at any terminal width.
+    let canvas = area;
     let pane_w = if show_pane {
-        let min_total = row_w
-            .saturating_add(vis_u16.saturating_mul(min_col))
-            .saturating_add(min_pane);
-        let spare = canvas.width.saturating_sub(min_total);
-        // Bring channels to comfortable `ideal_col` first, then grow sidebar and channels together.
-        let ideal_need = vis_u16.saturating_mul(ideal_col.saturating_sub(min_col));
-        let post_ideal = spare.saturating_sub(ideal_need);
-        let pane_grow = max_pane.saturating_sub(min_pane);
-        let grid_extra_grow = vis_u16.saturating_mul(flex_max_col.saturating_sub(ideal_col));
-        let total_extra_grow = pane_grow.saturating_add(grid_extra_grow);
-        let pane_add = if total_extra_grow == 0 {
-            0
-        } else {
-            ((u32::from(post_ideal) * u32::from(pane_grow)) / u32::from(total_extra_grow)) as u16
-        };
-        min_pane.saturating_add(pane_add).min(max_pane)
+        compute_pane_width(canvas.width, row_w, vis_u16, bounds, pane_range)
     } else {
         0
     };
@@ -408,6 +448,7 @@ pub(super) fn render(
         has_pane: pane_w > 0,
         pane_w,
         pane_has_names: max_asset_name > 0,
+        scopes_shown,
         body_top,
         body_height,
         row_count,
@@ -425,7 +466,7 @@ pub(super) fn render(
     render_channel_headers(frame, grid_area, state, ctx, &grid);
     render_rows(frame, grid_area, state, view, ctx, &grid);
     if pane_w > 0 {
-        render_trigger_pane(frame, grid_area, state, view, ctx, &grid);
+        render_workspace_pane(frame, grid_area, state, view, ctx, &grid);
     }
     if show_minimap {
         render_minimap_bar(frame, grid_area, state, ctx, &grid, total_ch);
@@ -440,7 +481,7 @@ pub(super) fn render(
         grid_area.x,
         grid_area.y + grid.body_top,
         grid_area.width.min(pane_x),
-        grid_area.height.saturating_sub(grid.body_top),
+        u16::try_from(grid.body_height).unwrap_or(grid_area.height.saturating_sub(grid.body_top)),
     ));
 }
 
@@ -450,13 +491,14 @@ struct GridLayout {
     has_pane: bool,
     pane_w: u16,
     pane_has_names: bool,
+    scopes_shown: bool,
     body_top: u16,
     body_height: usize,
     row_count: usize,
     row_label: u16,
     selected: usize,
     channels: Vec<usize>,
-    /// Per-visible-channel `(x, width)` relative to the centered canvas `Rect`.
+    /// Per-visible-channel `(x, width)` relative to the full-bleed canvas `Rect`.
     channel_cols: Vec<(u16, u16)>,
     /// Precomputed sub-column `(field_idx, offset)` table shared by headers and rows.
     fields: ([(usize, u16); 4], usize),
@@ -785,6 +827,15 @@ fn render_channel_headers(
                 DIVIDER,
                 ascii,
             );
+            line(
+                frame,
+                area,
+                grid.row_w - 1,
+                grid.y_cursor + 1,
+                v_rule(ascii),
+                DIVIDER,
+                ascii,
+            );
         }
     }
     let mut ch_title = String::with_capacity(16);
@@ -805,10 +856,10 @@ fn render_channel_headers(
         ch_title.clear();
         let (vu_off, vu_max) = if area.width >= 70 && ch_w >= 19 {
             let _ = write!(ch_title, "{lead}Channel {:02} ", channel + 1);
-            (12u16, ch_w.saturating_sub(14).min(12))
+            (12u16, ch_w.saturating_sub(14).min(28))
         } else {
             let _ = write!(ch_title, "{lead}Ch{:02} ", channel + 1);
-            (6u16, ch_w.saturating_sub(8).min(10))
+            (6u16, ch_w.saturating_sub(8).min(12))
         };
         let hit = state.channel_hit.get(channel).copied().unwrap_or(0.0);
         let title_color = if soloed {
@@ -955,6 +1006,15 @@ fn field_offsets(
     }
     let inner = width.saturating_sub(1);
     let mut out = [(0_usize, 0_u16); 4];
+    if inner >= 25 && len > 0 {
+        let left = 2u16;
+        let usable = inner.saturating_sub(left + 1);
+        let step = (usable / u16::try_from(len).unwrap_or(1)).max(5);
+        for (i, &field) in fields[..len].iter().enumerate() {
+            out[i] = (field, left + u16::try_from(i).unwrap_or(0) * step);
+        }
+        return (out, len);
+    }
     match len {
         2 => {
             let (p0, p1) = if inner >= 11 {
@@ -1020,6 +1080,309 @@ fn field_label(field: usize, slot: u16) -> &'static str {
     }
 }
 
+struct OrderSource<'a> {
+    order: usize,
+    pattern: Option<usize>,
+    row_count: usize,
+    rows: &'a [crate::audio::tracker::OrderRow],
+    first_channel: usize,
+}
+
+enum StreamLine<'a> {
+    Row {
+        order: usize,
+        row_index: usize,
+        row_data: Option<&'a crate::audio::tracker::OrderRow>,
+        first_channel: usize,
+        is_current_order: bool,
+    },
+    OrderDivider {
+        order: usize,
+        pattern: Option<usize>,
+        is_loop_wrap: bool,
+    },
+}
+
+fn find_order_pattern(view: &TrackerViewport, order_idx: usize) -> Option<usize> {
+    view.orders
+        .iter()
+        .find(|o| o.index == order_idx)
+        .and_then(|o| o.pattern)
+}
+
+fn resolve_order_source<'a>(
+    view: &'a TrackerViewport,
+    cached: &'a [TrackerViewport],
+    order_idx: usize,
+) -> Option<OrderSource<'a>> {
+    if order_idx == view.request.order {
+        return Some(OrderSource {
+            order: order_idx,
+            pattern: find_order_pattern(view, order_idx),
+            row_count: view.row_count?,
+            rows: &view.rows,
+            first_channel: view.request.first_channel,
+        });
+    }
+    let vp = cached.iter().find(|v| {
+        v.generation == view.generation
+            && v.request.order == order_idx
+            && v.request.first_row == 0
+            && v.request.first_channel == view.request.first_channel
+            && v.request.channels >= view.request.channels
+    })?;
+    Some(OrderSource {
+        order: order_idx,
+        pattern: find_order_pattern(vp, order_idx).or_else(|| find_order_pattern(view, order_idx)),
+        row_count: vp.row_count?,
+        rows: &vp.rows,
+        first_channel: vp.request.first_channel,
+    })
+}
+
+fn lookup_order_row(
+    rows: &[crate::audio::tracker::OrderRow],
+    order: usize,
+    row_index: usize,
+) -> Option<&crate::audio::tracker::OrderRow> {
+    if let Some(direct) = rows.get(row_index)
+        && direct.order == order
+        && direct.row == row_index
+    {
+        return Some(direct);
+    }
+    rows.binary_search_by_key(&row_index, |r| r.row)
+        .ok()
+        .and_then(|idx| rows.get(idx))
+        .filter(|r| r.order == order)
+}
+
+/// Builds a continuous cross-order row stream of up to `height` lines anchored on
+/// `(selected_order, selected_row)`, edge-clamped at song start/end with loop-wrap
+/// fallback only when the entire song has fewer rows than `height`.
+fn build_row_stream<'a>(
+    view: &'a TrackerViewport,
+    cached: &'a [TrackerViewport],
+    selected_order: usize,
+    selected_row: usize,
+    height: usize,
+) -> Vec<StreamLine<'a>> {
+    if height == 0 {
+        return Vec::new();
+    }
+    let Some(cur) = resolve_order_source(view, cached, selected_order) else {
+        return Vec::new();
+    };
+    if cur.row_count == 0 {
+        return Vec::new();
+    }
+    let cur_row = selected_row.min(cur.row_count - 1);
+    let max_side = height.saturating_sub(1);
+
+    // Collect lines above cursor (nearest first).
+    let mut above: Vec<StreamLine<'a>> = Vec::with_capacity(max_side);
+    for r in (0..cur_row).rev() {
+        if above.len() >= max_side {
+            break;
+        }
+        above.push(StreamLine::Row {
+            order: cur.order,
+            row_index: r,
+            row_data: lookup_order_row(cur.rows, cur.order, r),
+            first_channel: cur.first_channel,
+            is_current_order: true,
+        });
+    }
+    let mut above_order = cur.order;
+    let mut above_pat = cur.pattern;
+    while above.len() < max_side && above_order > 0 {
+        let mut found_prev: Option<OrderSource<'a>> = None;
+        let mut probe = above_order;
+        while probe > 0 {
+            probe -= 1;
+            let Some(src) = resolve_order_source(view, cached, probe) else {
+                break;
+            };
+            if src.row_count > 0 {
+                found_prev = Some(src);
+                break;
+            }
+        }
+        let Some(prev) = found_prev else {
+            break;
+        };
+        above.push(StreamLine::OrderDivider {
+            order: above_order,
+            pattern: above_pat,
+            is_loop_wrap: false,
+        });
+        for r in (0..prev.row_count).rev() {
+            if above.len() >= max_side {
+                break;
+            }
+            above.push(StreamLine::Row {
+                order: prev.order,
+                row_index: r,
+                row_data: lookup_order_row(prev.rows, prev.order, r),
+                first_channel: prev.first_channel,
+                is_current_order: false,
+            });
+        }
+        above_order = prev.order;
+        above_pat = prev.pattern;
+    }
+
+    // Collect lines below cursor.
+    let mut below: Vec<StreamLine<'a>> = Vec::with_capacity(max_side);
+    for r in (cur_row + 1)..cur.row_count {
+        if below.len() >= max_side {
+            break;
+        }
+        below.push(StreamLine::Row {
+            order: cur.order,
+            row_index: r,
+            row_data: lookup_order_row(cur.rows, cur.order, r),
+            first_channel: cur.first_channel,
+            is_current_order: true,
+        });
+    }
+    let mut reached_song_end = true;
+    let mut probe = cur.order + 1;
+    while below.len() < max_side && probe < view.order_count {
+        let Some(next) = resolve_order_source(view, cached, probe) else {
+            reached_song_end = false;
+            break;
+        };
+        probe += 1;
+        if next.row_count == 0 {
+            continue;
+        }
+        below.push(StreamLine::OrderDivider {
+            order: next.order,
+            pattern: next.pattern,
+            is_loop_wrap: false,
+        });
+        for r in 0..next.row_count {
+            if below.len() >= max_side {
+                break;
+            }
+            below.push(StreamLine::Row {
+                order: next.order,
+                row_index: r,
+                row_data: lookup_order_row(next.rows, next.order, r),
+                first_channel: next.first_channel,
+                is_current_order: false,
+            });
+        }
+    }
+
+    // Tiny songs whose entire length is shorter than `height`: wrap into the next loop pass
+    // so even a 1-order 64-row loop fills tall terminals cleanly.
+    if reached_song_end && above.len() + 1 + below.len() < height && view.order_count > 0 {
+        let mut wrap_idx = 0usize;
+        let mut empty_streak = 0usize;
+        while above.len() + 1 + below.len() < height && below.len() < max_side {
+            let ord = wrap_idx % view.order_count;
+            wrap_idx += 1;
+            let Some(src) = resolve_order_source(view, cached, ord) else {
+                break;
+            };
+            if src.row_count == 0 {
+                empty_streak += 1;
+                if empty_streak >= view.order_count {
+                    break;
+                }
+                continue;
+            }
+            empty_streak = 0;
+            below.push(StreamLine::OrderDivider {
+                order: src.order,
+                pattern: src.pattern,
+                is_loop_wrap: ord == 0,
+            });
+            for r in 0..src.row_count {
+                if below.len() >= max_side || above.len() + 1 + below.len() >= height {
+                    break;
+                }
+                below.push(StreamLine::Row {
+                    order: src.order,
+                    row_index: r,
+                    row_data: lookup_order_row(src.rows, src.order, r),
+                    first_channel: src.first_channel,
+                    is_current_order: false,
+                });
+            }
+        }
+    }
+
+    let target_above = height / 2;
+    let mut take_above = target_above.min(above.len());
+    let take_below = max_side.saturating_sub(take_above).min(below.len());
+    if take_above + take_below < max_side {
+        take_above = max_side.saturating_sub(take_below).min(above.len());
+    }
+
+    let mut out = Vec::with_capacity(take_above + 1 + take_below);
+    for item in above.drain(..take_above).rev() {
+        out.push(item);
+    }
+    out.push(StreamLine::Row {
+        order: cur.order,
+        row_index: cur_row,
+        row_data: lookup_order_row(cur.rows, cur.order, cur_row),
+        first_channel: cur.first_channel,
+        is_current_order: true,
+    });
+    out.extend(below.drain(..take_below));
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_order_divider(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    row_y: u16,
+    grid: &GridLayout,
+    order: usize,
+    pattern: Option<usize>,
+    is_loop_wrap: bool,
+    ascii: bool,
+    scratch: &mut String,
+) {
+    let row_highlight_w = grid.pane_x.min(area.width);
+    let h_rule = if ascii { "-" } else { "─" };
+    let cross = if ascii { "+" } else { "┼" };
+    for x in 0..row_highlight_w {
+        let sym = if grid.table && grid.is_col_sep(x) {
+            cross
+        } else {
+            h_rule
+        };
+        line(frame, area, x, row_y, sym, DIVIDER, ascii);
+    }
+    scratch.clear();
+    if is_loop_wrap {
+        if ascii {
+            let _ = write!(scratch, " Loop Ord {order:02}");
+        } else {
+            let _ = write!(scratch, " ↻ Loop · Ord {order:02}");
+        }
+    } else {
+        let _ = write!(scratch, " Ord {order:02}");
+    }
+    if let Some(pat) = pattern {
+        let sep = if ascii { " | " } else { " · " };
+        let _ = write!(scratch, "{sep}Pat {pat:02}");
+    }
+    scratch.push(' ');
+    let label_x = grid.row_w.saturating_add(1);
+    let avail = row_highlight_w.saturating_sub(label_x);
+    if avail >= 6 {
+        let clipped = crate::ui::text::clip_ellipsis(scratch, usize::from(avail), ascii);
+        line(frame, area, label_x, row_y, &clipped, ADJ_DIV_LABEL, ascii);
+    }
+}
+
 fn render_rows(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -1030,10 +1393,8 @@ fn render_rows(
 ) {
     let ascii = ctx.flags.ascii;
     let selected_row = state.row.min(grid.row_count - 1);
-    let first_row = selected_row
-        .saturating_sub(grid.body_height / 2)
-        .min(grid.row_count.saturating_sub(grid.body_height));
-    let three_digit = grid.row_count > 100;
+    let cached = ctx.extras.map_or(&[][..], |e| e.cached_viewports);
+    let stream = build_row_stream(view, cached, grid.selected, selected_row, grid.body_height);
 
     let audible_row = ctx
         .audible
@@ -1041,101 +1402,213 @@ fn render_rows(
         .map(|c| c.row);
     let row_highlight_w = grid.pane_x.min(area.width);
     let mut marker = String::with_capacity(12);
-    let mut row_cursor = 0usize;
+    let mut div_buf = String::with_capacity(32);
 
-    for y in 0..grid.body_height {
-        let row_index = first_row + y;
-        if row_index >= grid.row_count {
-            break;
-        }
+    for (y, entry) in stream.iter().enumerate() {
         let row_y = grid.body_top + y as u16;
-        let playing = audible_row == Some(row_index);
-        let is_bar = row_index.is_multiple_of(16);
-        let is_beat = row_index.is_multiple_of(4);
-        if !ascii {
-            let row_bg = if playing {
-                Some(PLAYING_ROW)
-            } else if let Some(pr) = audible_row.filter(|&pr| row_index < pr && pr - row_index <= 2)
-            {
-                let trail_num = if pr - row_index == 1 { 48 } else { 22 };
-                Some(tint_from_surface(PLAYING_ROW, trail_num, 100))
-            } else if row_index == selected_row && !state.follow {
-                Some(BROWSE_ROW)
-            } else if is_bar {
-                Some(BAR_ROW)
-            } else if is_beat {
-                Some(BEAT_ROW)
-            } else {
-                None
-            };
-            if let Some(bg) = row_bg {
-                frame.buffer_mut().set_style(
-                    Rect {
-                        x: area.x,
-                        y: area.y + row_y,
-                        width: row_highlight_w,
-                        height: 1,
-                    },
-                    Style::default().bg(bg),
+        match *entry {
+            StreamLine::OrderDivider {
+                order,
+                pattern,
+                is_loop_wrap,
+            } => {
+                render_order_divider(
+                    frame,
+                    area,
+                    row_y,
+                    grid,
+                    order,
+                    pattern,
+                    is_loop_wrap,
+                    ascii,
+                    &mut div_buf,
                 );
+                continue;
+            }
+            StreamLine::Row {
+                order,
+                row_index,
+                row_data,
+                first_channel,
+                is_current_order,
+            } => {
+                let playing = is_current_order && audible_row == Some(row_index);
+                let is_selected = is_current_order && row_index == selected_row;
+                let is_bar = row_index.is_multiple_of(16);
+                let is_beat = row_index.is_multiple_of(4);
+                if !ascii && is_current_order {
+                    let row_bg = if playing {
+                        Some(PLAYING_ROW)
+                    } else if let Some(pr) =
+                        audible_row.filter(|&pr| row_index < pr && pr - row_index <= 2)
+                    {
+                        let trail_num = if pr - row_index == 1 { 48 } else { 22 };
+                        Some(tint_from_surface(PLAYING_ROW, trail_num, 100))
+                    } else if is_selected && !state.follow {
+                        Some(BROWSE_ROW)
+                    } else if is_bar {
+                        Some(BAR_ROW)
+                    } else if is_beat {
+                        Some(BEAT_ROW)
+                    } else {
+                        None
+                    };
+                    if let Some(bg) = row_bg {
+                        frame.buffer_mut().set_style(
+                            Rect {
+                                x: area.x,
+                                y: area.y + row_y,
+                                width: row_highlight_w,
+                                height: 1,
+                            },
+                            Style::default().bg(bg),
+                        );
+                    }
+                }
+                let has_bookmark = ctx.extras.is_some_and(|e| {
+                    e.bookmarks
+                        .iter()
+                        .any(|b| b.order == Some(order) && b.row == Some(row_index))
+                });
+                let lead = if playing || is_selected {
+                    if ascii { '>' } else { '▸' }
+                } else if has_bookmark {
+                    if ascii { '*' } else { '◆' }
+                } else {
+                    ' '
+                };
+                let tail = if has_bookmark {
+                    if ascii { '*' } else { '◆' }
+                } else {
+                    ' '
+                };
+                let three_digit = grid.row_label >= 6 || row_index >= 100;
+                marker.clear();
+                if three_digit && grid.row_label < 6 {
+                    let _ = write!(marker, "{lead}{row_index:03}");
+                } else if three_digit {
+                    let _ = write!(marker, "{lead}{row_index:03}{tail}");
+                } else {
+                    let _ = write!(marker, "{lead}{row_index:02}{tail}");
+                }
+                let row_color = if !is_current_order {
+                    if has_bookmark {
+                        ADJ_PIT
+                    } else if is_bar {
+                        ADJ_INST
+                    } else {
+                        ADJ_EMPTY
+                    }
+                } else if playing {
+                    if state.beat_pulse > 0.01 && !ascii {
+                        super::super::animations::lerp_color(PLAYING, TEXT, state.beat_pulse * 0.55)
+                    } else {
+                        PLAYING
+                    }
+                } else if is_selected {
+                    if state.follow { FOCUS } else { WARNING }
+                } else if has_bookmark {
+                    WARNING
+                } else if is_bar {
+                    TEXT
+                } else if is_beat {
+                    MUTED
+                } else {
+                    DIVIDER
+                };
+                if is_selected && !playing && !state.follow {
+                    let marker_style = Style::default()
+                        .fg(super::ink(WARNING, ascii))
+                        .add_modifier(Modifier::BOLD);
+                    frame.render_widget(
+                        ratatui::widgets::Paragraph::new(marker.as_str()).style(marker_style),
+                        Rect {
+                            x: area.x,
+                            y: area.y + row_y,
+                            width: area.width.min(grid.row_label.saturating_sub(1)),
+                            height: 1,
+                        },
+                    );
+                } else {
+                    line(frame, area, 0, row_y, &marker, row_color, ascii);
+                }
+                if grid.table {
+                    line(
+                        frame,
+                        area,
+                        grid.row_label - 1,
+                        row_y,
+                        v_rule(ascii),
+                        DIVIDER,
+                        ascii,
+                    );
+                }
+                if grid.global_w > 0 {
+                    let lane = row_data.map(|r| r.globals.as_str()).unwrap_or("");
+                    let color = if !is_current_order {
+                        ADJ_GLB
+                    } else if playing {
+                        ERROR
+                    } else {
+                        tint_from_surface(ERROR, 80, 100)
+                    };
+                    line(frame, area, grid.row_label, row_y, lane, color, ascii);
+                    if grid.table {
+                        line(
+                            frame,
+                            area,
+                            grid.row_w - 1,
+                            row_y,
+                            v_rule(ascii),
+                            DIVIDER,
+                            ascii,
+                        );
+                    }
+                }
+                let fmt = ctx.extras.map_or("", |e| e.format_short);
+                for (col_idx, &channel) in grid.channels.iter().enumerate() {
+                    let (x, ch_w) = grid.channel_cols[col_idx];
+                    if let Some(cell) = row_data.and_then(|r| {
+                        channel
+                            .checked_sub(first_channel)
+                            .and_then(|idx| r.cells.get(idx))
+                    }) {
+                        let muted = is_ch_muted(ctx, channel);
+                        let hit = if playing && !muted {
+                            state.channel_hit.get(channel).copied().unwrap_or(0.0)
+                        } else {
+                            0.0
+                        };
+                        render_syntax_cell(
+                            frame,
+                            area,
+                            (x, row_y),
+                            grid.fields,
+                            cell,
+                            fmt,
+                            (playing, muted, ascii, hit, !is_current_order),
+                        );
+                    }
+                    if col_idx + 1 < grid.channels.len() && x + ch_w - 1 < area.width {
+                        line(
+                            frame,
+                            area,
+                            x + ch_w - 1,
+                            row_y,
+                            v_rule(ascii),
+                            DIVIDER,
+                            ascii,
+                        );
+                    }
+                }
             }
         }
-        let has_bookmark = ctx.extras.is_some_and(|e| {
-            e.bookmarks
-                .iter()
-                .any(|b| b.order == Some(grid.selected) && b.row == Some(row_index))
-        });
-        let lead = if playing || row_index == selected_row {
-            if ascii { '>' } else { '▸' }
-        } else if has_bookmark {
-            if ascii { '*' } else { '◆' }
-        } else {
-            ' '
-        };
-        let tail = if has_bookmark {
-            if ascii { '*' } else { '◆' }
-        } else {
-            ' '
-        };
-        marker.clear();
-        if three_digit {
-            let _ = write!(marker, "{lead}{row_index:03}{tail}");
-        } else {
-            let _ = write!(marker, "{lead}{row_index:02}{tail}");
-        }
-        let row_color = if playing {
-            if state.beat_pulse > 0.01 && !ascii {
-                super::super::animations::lerp_color(PLAYING, TEXT, state.beat_pulse * 0.55)
-            } else {
-                PLAYING
-            }
-        } else if row_index == selected_row {
-            if state.follow { FOCUS } else { WARNING }
-        } else if has_bookmark {
-            WARNING
-        } else if is_bar {
-            TEXT
-        } else if is_beat {
-            MUTED
-        } else {
-            DIVIDER
-        };
-        if row_index == selected_row && !playing && !state.follow {
-            let marker_style = Style::default()
-                .fg(super::ink(WARNING, ascii))
-                .add_modifier(Modifier::BOLD);
-            frame.render_widget(
-                ratatui::widgets::Paragraph::new(marker.as_str()).style(marker_style),
-                Rect {
-                    x: area.x,
-                    y: area.y + row_y,
-                    width: area.width.min(grid.row_label.saturating_sub(1)),
-                    height: 1,
-                },
-            );
-        } else {
-            line(frame, area, 0, row_y, &marker, row_color, ascii);
-        }
+    }
+
+    // While adjacent orders are still in-flight (first ~1ms after track load), extend column
+    // dividers cleanly down to the bottom edge so the grid never stops mid-air.
+    for y in stream.len()..grid.body_height {
+        let row_y = grid.body_top + y as u16;
         if grid.table {
             line(
                 frame,
@@ -1146,26 +1619,7 @@ fn render_rows(
                 DIVIDER,
                 ascii,
             );
-        }
-        while row_cursor < view.rows.len()
-            && (view.rows[row_cursor].order != grid.selected
-                || view.rows[row_cursor].row < row_index)
-        {
-            row_cursor += 1;
-        }
-        let row = view
-            .rows
-            .get(row_cursor)
-            .filter(|r| r.order == grid.selected && r.row == row_index);
-        if grid.global_w > 0 {
-            let lane = row.map(|r| r.globals.as_str()).unwrap_or("");
-            let color = if playing {
-                ERROR
-            } else {
-                tint_from_surface(ERROR, 80, 100)
-            };
-            line(frame, area, grid.row_label, row_y, lane, color, ascii);
-            if grid.table {
+            if grid.global_w > 0 {
                 line(
                     frame,
                     area,
@@ -1177,30 +1631,7 @@ fn render_rows(
                 );
             }
         }
-        for (col_idx, &channel) in grid.channels.iter().enumerate() {
-            let (x, ch_w) = grid.channel_cols[col_idx];
-            if let Some(cell) = row.and_then(|r| {
-                channel
-                    .checked_sub(view.request.first_channel)
-                    .and_then(|idx| r.cells.get(idx))
-            }) {
-                let muted = is_ch_muted(ctx, channel);
-                let hit = if playing && !muted {
-                    state.channel_hit.get(channel).copied().unwrap_or(0.0)
-                } else {
-                    0.0
-                };
-                let fmt = ctx.extras.map_or("", |e| e.format_short);
-                render_syntax_cell(
-                    frame,
-                    area,
-                    (x, row_y),
-                    grid.fields,
-                    cell,
-                    fmt,
-                    (playing, muted, ascii, hit),
-                );
-            }
+        for (col_idx, &(x, ch_w)) in grid.channel_cols.iter().enumerate() {
             if col_idx + 1 < grid.channels.len() && x + ch_w - 1 < area.width {
                 line(
                     frame,
@@ -1224,7 +1655,7 @@ fn render_syntax_cell(
     (offsets, count): ([(usize, u16); 4], usize),
     cell: &str,
     format_short: &str,
-    (playing, muted, ascii, hit): (bool, bool, bool, f32),
+    (playing, muted, ascii, hit, dimmed): (bool, bool, bool, f32, bool),
 ) {
     for (idx, field) in cell.split_whitespace().take(4).enumerate() {
         let is_empty = field.chars().all(|c| c == '.');
@@ -1245,9 +1676,33 @@ fn render_syntax_cell(
             field
         };
         let color = if is_empty {
-            EMPTY_CELL
+            if dimmed { ADJ_EMPTY } else { EMPTY_CELL }
         } else if muted {
-            MUTED
+            if dimmed { ADJ_INST } else { MUTED }
+        } else if dimmed {
+            match idx {
+                0 => {
+                    if field.starts_with("==") || field.starts_with("^^") || field.starts_with("--")
+                    {
+                        ADJ_INST
+                    } else {
+                        ADJ_NOTE
+                    }
+                }
+                1 => ADJ_INST,
+                2 => ADJ_VOL,
+                _ => {
+                    let (_, cat) = modtrak_audio_core::effects::decode_effect(format_short, field);
+                    match cat {
+                        modtrak_audio_core::effects::EffectCategory::None => ADJ_EMPTY,
+                        modtrak_audio_core::effects::EffectCategory::Global => ADJ_GLB,
+                        modtrak_audio_core::effects::EffectCategory::Volume => ADJ_VOL,
+                        modtrak_audio_core::effects::EffectCategory::Panning => ADJ_PAN,
+                        modtrak_audio_core::effects::EffectCategory::Pitch => ADJ_PIT,
+                        modtrak_audio_core::effects::EffectCategory::General => ADJ_GEN,
+                    }
+                }
+            }
         } else {
             let base = match idx {
                 0 => {
@@ -1655,24 +2110,26 @@ fn render_pan_bar(frame: &mut Frame<'_>, area: Rect, x: u16, y: u16, pan: u8, as
     }
 }
 
-/// Live per-channel voice pane (`Detailed` layout). Dynamically unlocks live VU
-/// and stereo PAN columns when width permits while keeping headers and rows aligned.
-fn render_trigger_pane(
+/// Adaptive right workspace filling 100% of surplus width and full vertical height.
+/// Progressively composes `ACTIVE`, `INSTRUMENTS`/`SAMPLES`, `PITCH`, and `CHANNEL SCOPES`
+/// using rock-steady section heights (never jittering with live voice count) and zero redundancy.
+fn render_workspace_pane(
     frame: &mut Frame<'_>,
     area: Rect,
     state: &TimelineState,
     view: &TrackerViewport,
-    ctx: &TrackerRenderContext<'_, '_>,
+    ctx: &mut TrackerRenderContext<'_, '_>,
     grid: &GridLayout,
 ) {
     let Some(extras) = ctx.extras else { return };
     let ascii = ctx.flags.ascii;
-    let x = grid.pane_x + 2;
-    let max_right = grid.pane_x.saturating_add(grid.pane_w).min(area.width);
-    let width = max_right.saturating_sub(x);
-    if width < 8 || grid.body_height == 0 {
+    let pane_left = grid.pane_x + 1;
+    let pane_right = grid.pane_x.saturating_add(grid.pane_w).min(area.width);
+    let inner_w = pane_right.saturating_sub(pane_left);
+    if inner_w < 10 || grid.body_height == 0 {
         return;
     }
+
     let extended = grid.pane_top_y < grid.y_cursor;
     let top_y = if extended {
         grid.pane_top_y
@@ -1681,6 +2138,645 @@ fn render_trigger_pane(
     } else {
         grid.body_top
     };
+    let bottom_y = grid.body_top + grid.body_height as u16;
+    let total_h = bottom_y.saturating_sub(top_y);
+    if total_h < 3 {
+        return;
+    }
+
+    let has_telemetry = !extras.channel_telemetry.is_empty();
+    let can_show_scopes = !grid.scopes_shown && !extras.channel_scopes.is_empty();
+    let (asset_title, asset_names, is_instruments) =
+        if extras.instrument_names.iter().any(|s| !s.trim().is_empty()) {
+            ("INSTRUMENTS", extras.instrument_names, true)
+        } else if extras.sample_names.iter().any(|s| !s.trim().is_empty()) {
+            ("SAMPLES", extras.sample_names, false)
+        } else {
+            ("", &[][..], false)
+        };
+    let has_named_assets = !asset_names.is_empty();
+    let has_bottom_content = can_show_scopes || has_named_assets || has_telemetry;
+
+    let mut rule_ys: [u16; 2] = [u16::MAX; 2];
+    let mut rule_count = 0usize;
+
+    let wide_split =
+        inner_w >= 82 && total_h >= 16 && has_telemetry && (can_show_scopes || has_named_assets);
+    if wide_split {
+        // Ultra-wide workspace: rock-steady top band (ACTIVE | ASSETS or PITCH) + full-width bottom.
+        let show_top_assets = has_named_assets && can_show_scopes;
+        let show_top_pitch = !show_top_assets && has_telemetry;
+        let est_right_w = inner_w.saturating_sub((u32::from(inner_w) * 46 / 100) as u16 + 2);
+        let est_cols = usize::from((est_right_w / 28).clamp(1, 4));
+        let asset_rows = if show_top_assets {
+            asset_names.len().div_ceil(est_cols).clamp(6, 16)
+        } else {
+            0
+        };
+        let top_h = u16::try_from(grid.total_ch.max(asset_rows).clamp(6, 16))
+            .unwrap_or(16)
+            .saturating_add(3)
+            .min(total_h / 3)
+            .max(7);
+        let div_y = top_y + top_h;
+        let bot_y = div_y + 1;
+        let bot_h = bottom_y.saturating_sub(bot_y);
+
+        let top_rect = Rect::new(area.x + pane_left, area.y + top_y, inner_w, top_h);
+        let [_, right_col] =
+            Layout::horizontal([Constraint::Percentage(46), Constraint::Fill(1)]).areas(top_rect);
+        let split_x = right_col.x.saturating_sub(area.x);
+
+        let left_w = split_x.saturating_sub(pane_left + 1);
+        render_active_voices(
+            frame,
+            area,
+            state,
+            view,
+            ctx,
+            grid,
+            VoicePaneArea {
+                x: pane_left + 1,
+                width: left_w,
+                top_y,
+                bottom_y: div_y,
+                extended,
+            },
+        );
+
+        if show_top_assets {
+            render_asset_roster(
+                frame,
+                area,
+                ctx,
+                RosterArea {
+                    x: split_x + 2,
+                    width: pane_right.saturating_sub(split_x + 2),
+                    top_y,
+                    bottom_y: div_y,
+                    extended,
+                    table: grid.table,
+                    title: asset_title,
+                    names: asset_names,
+                    is_instruments,
+                    with_header: true,
+                },
+            );
+        } else if show_top_pitch {
+            render_pitch_section(
+                frame,
+                area,
+                state,
+                ctx,
+                PitchSectionArea {
+                    x: split_x + 2,
+                    width: pane_right.saturating_sub(split_x + 2),
+                    top_y,
+                    bottom_y: div_y,
+                    extended,
+                    table: grid.table,
+                    with_header: true,
+                },
+            );
+        }
+
+        // Vertical divider between top-left and top-right sections.
+        let cross = if ascii { "+" } else { "┼" };
+        let sep_y = (!extended && grid.table).then_some(grid.y_cursor + 2);
+        for dy in top_y..div_y {
+            let sym = if sep_y == Some(dy) {
+                cross
+            } else {
+                v_rule(ascii)
+            };
+            line(frame, area, split_x, dy, sym, DIVIDER, ascii);
+        }
+
+        if bot_h >= 4 {
+            let bot_title = if can_show_scopes {
+                "CHANNEL SCOPES"
+            } else if has_named_assets {
+                asset_title
+            } else {
+                "PITCH"
+            };
+            render_pane_h_divider(
+                frame,
+                area,
+                div_y,
+                pane_left,
+                pane_right,
+                Some(split_x),
+                bot_title,
+                ascii,
+            );
+            rule_ys[rule_count] = div_y;
+            rule_count += 1;
+
+            let bot_rect = Rect::new(area.x + pane_left, area.y + bot_y, inner_w, bot_h);
+            if can_show_scopes {
+                render_sidebar_scopes(frame, bot_rect, ctx, grid.total_ch);
+            } else if has_named_assets {
+                render_asset_roster(
+                    frame,
+                    area,
+                    ctx,
+                    RosterArea {
+                        x: pane_left + 1,
+                        width: inner_w.saturating_sub(1),
+                        top_y: bot_y,
+                        bottom_y,
+                        extended: false,
+                        table: false,
+                        title: asset_title,
+                        names: asset_names,
+                        is_instruments,
+                        with_header: false,
+                    },
+                );
+            } else {
+                render_pitch_section(
+                    frame,
+                    area,
+                    state,
+                    ctx,
+                    PitchSectionArea {
+                        x: pane_left + 1,
+                        width: inner_w.saturating_sub(1),
+                        top_y: bot_y,
+                        bottom_y,
+                        extended: false,
+                        table: false,
+                        with_header: false,
+                    },
+                );
+            }
+        }
+    } else if total_h >= 18 && has_telemetry && has_bottom_content {
+        // Medium / narrow tall workspace: rock-steady vertical stack filling to `bottom_y`.
+        let top_h = u16::try_from(grid.total_ch.clamp(4, 12))
+            .unwrap_or(12)
+            .saturating_add(3)
+            .min(total_h / 2)
+            .max(6);
+        let div1_y = top_y + top_h;
+        let rem_y = div1_y + 1;
+        let rem_h = bottom_y.saturating_sub(rem_y);
+
+        render_active_voices(
+            frame,
+            area,
+            state,
+            view,
+            ctx,
+            grid,
+            VoicePaneArea {
+                x: pane_left + 1,
+                width: inner_w.saturating_sub(1),
+                top_y,
+                bottom_y: div1_y,
+                extended,
+            },
+        );
+
+        if rem_h >= 6 {
+            if can_show_scopes && has_named_assets && rem_h >= 18 {
+                let scopes_h = ((u32::from(rem_h) * 58) / 100).max(8) as u16;
+                let div2_y = rem_y + scopes_h;
+                let assets_y = div2_y + 1;
+
+                render_pane_h_divider(
+                    frame, area, div1_y, pane_left, pane_right, None, "SCOPES", ascii,
+                );
+                rule_ys[rule_count] = div1_y;
+                rule_count += 1;
+
+                let scope_rect = Rect::new(area.x + pane_left, area.y + rem_y, inner_w, scopes_h);
+                render_sidebar_scopes(frame, scope_rect, ctx, grid.total_ch);
+
+                if assets_y < bottom_y {
+                    render_pane_h_divider(
+                        frame,
+                        area,
+                        div2_y,
+                        pane_left,
+                        pane_right,
+                        None,
+                        asset_title,
+                        ascii,
+                    );
+                    rule_ys[rule_count] = div2_y;
+                    rule_count += 1;
+
+                    render_asset_roster(
+                        frame,
+                        area,
+                        ctx,
+                        RosterArea {
+                            x: pane_left + 1,
+                            width: inner_w.saturating_sub(1),
+                            top_y: assets_y,
+                            bottom_y,
+                            extended: false,
+                            table: false,
+                            title: asset_title,
+                            names: asset_names,
+                            is_instruments,
+                            with_header: false,
+                        },
+                    );
+                }
+            } else if can_show_scopes {
+                render_pane_h_divider(
+                    frame, area, div1_y, pane_left, pane_right, None, "SCOPES", ascii,
+                );
+                rule_ys[rule_count] = div1_y;
+                rule_count += 1;
+                let scope_rect = Rect::new(area.x + pane_left, area.y + rem_y, inner_w, rem_h);
+                render_sidebar_scopes(frame, scope_rect, ctx, grid.total_ch);
+            } else if has_named_assets {
+                render_pane_h_divider(
+                    frame,
+                    area,
+                    div1_y,
+                    pane_left,
+                    pane_right,
+                    None,
+                    asset_title,
+                    ascii,
+                );
+                rule_ys[rule_count] = div1_y;
+                rule_count += 1;
+                render_asset_roster(
+                    frame,
+                    area,
+                    ctx,
+                    RosterArea {
+                        x: pane_left + 1,
+                        width: inner_w.saturating_sub(1),
+                        top_y: rem_y,
+                        bottom_y,
+                        extended: false,
+                        table: false,
+                        title: asset_title,
+                        names: asset_names,
+                        is_instruments,
+                        with_header: false,
+                    },
+                );
+            } else {
+                render_pane_h_divider(
+                    frame, area, div1_y, pane_left, pane_right, None, "PITCH", ascii,
+                );
+                rule_ys[rule_count] = div1_y;
+                rule_count += 1;
+                render_pitch_section(
+                    frame,
+                    area,
+                    state,
+                    ctx,
+                    PitchSectionArea {
+                        x: pane_left + 1,
+                        width: inner_w.saturating_sub(1),
+                        top_y: rem_y,
+                        bottom_y,
+                        extended: false,
+                        table: false,
+                        with_header: false,
+                    },
+                );
+            }
+        }
+    } else if has_telemetry {
+        render_active_voices(
+            frame,
+            area,
+            state,
+            view,
+            ctx,
+            grid,
+            VoicePaneArea {
+                x: pane_left + 1,
+                width: inner_w.saturating_sub(1),
+                top_y,
+                bottom_y,
+                extended,
+            },
+        );
+    } else if can_show_scopes {
+        let scope_rect = Rect::new(
+            area.x + pane_left,
+            area.y + grid.body_top,
+            inner_w,
+            bottom_y.saturating_sub(grid.body_top),
+        );
+        if grid.table && !extended {
+            line(
+                frame,
+                area,
+                pane_left + 1,
+                grid.y_cursor,
+                "CHANNEL SCOPES",
+                TEXT,
+                ascii,
+            );
+        }
+        render_sidebar_scopes(frame, scope_rect, ctx, grid.total_ch);
+    } else if has_named_assets {
+        render_asset_roster(
+            frame,
+            area,
+            ctx,
+            RosterArea {
+                x: pane_left + 1,
+                width: inner_w.saturating_sub(1),
+                top_y,
+                bottom_y,
+                extended,
+                table: grid.table,
+                title: asset_title,
+                names: asset_names,
+                is_instruments,
+                with_header: true,
+            },
+        );
+    }
+
+    // Continuous full-height vertical rule separating the pattern grid and right workspace.
+    let join_right = if ascii { "+" } else { "┤" };
+    let join_left = if ascii { "+" } else { "├" };
+    let cross = if ascii { "+" } else { "┼" };
+    for dy in top_y..bottom_y {
+        let meets_left = (extended
+            && (dy == grid.y_cursor - 1 || (grid.table && dy == grid.y_cursor + 2)))
+            || (!extended && grid.table && dy == grid.y_cursor + 2);
+        let meets_right = rule_ys[..rule_count].contains(&dy)
+            || (!extended && grid.table && dy == grid.y_cursor + 2);
+        let sym = match (meets_left, meets_right) {
+            (true, true) => cross,
+            (true, false) => join_right,
+            (false, true) => join_left,
+            (false, false) => v_rule(ascii),
+        };
+        line(frame, area, grid.pane_x, dy, sym, DIVIDER, ascii);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_pane_h_divider(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    y: u16,
+    left_x: u16,
+    right_x: u16,
+    split_x: Option<u16>,
+    title: &str,
+    ascii: bool,
+) {
+    let h_rule = if ascii { "-" } else { "─" };
+    let join_up = if ascii { "+" } else { "┴" };
+    for cx in left_x..right_x {
+        let sym = if split_x == Some(cx) { join_up } else { h_rule };
+        line(frame, area, cx, y, sym, DIVIDER, ascii);
+    }
+    let avail = right_x.saturating_sub(left_x + 2);
+    if !title.is_empty() && avail >= 4 {
+        let mut label = String::with_capacity(title.len() + 2);
+        label.push(' ');
+        label.push_str(title);
+        label.push(' ');
+        let clipped = crate::ui::text::clip_ellipsis(&label, usize::from(avail), ascii);
+        line(frame, area, left_x + 1, y, &clipped, MUTED, ascii);
+    }
+}
+
+fn render_sidebar_scopes(
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    ctx: &mut TrackerRenderContext<'_, '_>,
+    total_ch: usize,
+) {
+    let Some(extras) = ctx.extras else { return };
+    if rect.width < 8 || rect.height < 3 {
+        return;
+    }
+    let effective_muted = if extras.solo_mask != 0 {
+        !extras.solo_mask
+    } else {
+        extras.muted_mask
+    };
+    let mut ch_view = crate::ui::visualizer_panel::TrackerChannelsView {
+        ascii_mode: ctx.flags.ascii,
+        channel_scopes: extras.channel_scopes,
+        channel_vu: extras.channel_vu,
+        total_channels: total_ch,
+        muted_mask: effective_muted,
+        gfx: ctx.gfx.take(),
+    };
+    crate::ui::visualizer_panel::render_channel_scopes_grid(frame, rect, &mut ch_view);
+}
+
+struct PitchSectionArea {
+    x: u16,
+    width: u16,
+    top_y: u16,
+    bottom_y: u16,
+    extended: bool,
+    table: bool,
+    with_header: bool,
+}
+
+fn render_pitch_section(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &TimelineState,
+    ctx: &TrackerRenderContext<'_, '_>,
+    sect: PitchSectionArea,
+) {
+    let Some(extras) = ctx.extras else { return };
+    if sect.width < 12 || sect.bottom_y <= sect.top_y {
+        return;
+    }
+    let ascii = ctx.flags.ascii;
+    let body_y = if sect.with_header {
+        line(frame, area, sect.x, sect.top_y, "PITCH", TEXT, ascii);
+        if sect.extended {
+            line(
+                frame,
+                area,
+                sect.x,
+                sect.top_y + 1,
+                "CH   RANGE",
+                MUTED,
+                ascii,
+            );
+            sect.top_y + 2
+        } else if sect.table {
+            line(
+                frame,
+                area,
+                sect.x,
+                sect.top_y + 1,
+                "CH   RANGE",
+                MUTED,
+                ascii,
+            );
+            sect.top_y + 3
+        } else {
+            sect.top_y + 1
+        }
+    } else {
+        sect.top_y
+    };
+    let plot_h = sect.bottom_y.saturating_sub(body_y);
+    if plot_h == 0 {
+        return;
+    }
+    let effective_muted = if extras.solo_mask != 0 {
+        !extras.solo_mask
+    } else {
+        extras.muted_mask
+    };
+    crate::ui::visualizer_panel::render_pitch_lanes(
+        frame,
+        Rect::new(area.x + sect.x, area.y + body_y, sect.width, plot_h),
+        extras.channel_telemetry,
+        effective_muted,
+        Some(state.selected_channel),
+        ascii,
+    );
+}
+
+struct RosterArea<'a> {
+    x: u16,
+    width: u16,
+    top_y: u16,
+    bottom_y: u16,
+    extended: bool,
+    table: bool,
+    title: &'a str,
+    names: &'a [String],
+    is_instruments: bool,
+    with_header: bool,
+}
+
+fn render_asset_roster(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    ctx: &TrackerRenderContext<'_, '_>,
+    sect: RosterArea<'_>,
+) {
+    let Some(extras) = ctx.extras else { return };
+    if sect.width < 8 || sect.bottom_y <= sect.top_y || sect.names.is_empty() {
+        return;
+    }
+    let ascii = ctx.flags.ascii;
+    let body_y = if sect.with_header {
+        line(frame, area, sect.x, sect.top_y, sect.title, TEXT, ascii);
+        if sect.extended {
+            line(
+                frame,
+                area,
+                sect.x,
+                sect.top_y + 1,
+                "ID  NAME",
+                MUTED,
+                ascii,
+            );
+            sect.top_y + 2
+        } else if sect.table {
+            line(
+                frame,
+                area,
+                sect.x,
+                sect.top_y + 1,
+                "ID  NAME",
+                MUTED,
+                ascii,
+            );
+            sect.top_y + 3
+        } else {
+            sect.top_y + 1
+        }
+    } else {
+        sect.top_y
+    };
+    let rows_avail = usize::from(sect.bottom_y.saturating_sub(body_y));
+    if rows_avail == 0 {
+        return;
+    }
+
+    let mut active_ids = [false; 256];
+    for (ch, tel) in extras.channel_telemetry.iter().enumerate() {
+        if !tel.active || is_ch_muted(ctx, ch) {
+            continue;
+        }
+        let id = if sect.is_instruments {
+            tel.instrument.or(tel.sample).unwrap_or(0)
+        } else {
+            tel.sample.or(tel.instrument).unwrap_or(0)
+        };
+        if id > 0 && usize::from(id) < active_ids.len() {
+            active_ids[usize::from(id)] = true;
+        }
+    }
+
+    let cols = usize::from((sect.width / 28).clamp(1, 4));
+    let col_w = sect.width / u16::try_from(cols).unwrap_or(1);
+    let mut entry_buf = String::with_capacity(40);
+    for (idx, raw_name) in sect.names.iter().enumerate() {
+        let col = idx / rows_avail;
+        if col >= cols {
+            break;
+        }
+        let row = idx % rows_avail;
+        let id = idx + 1;
+        let is_active = id < active_ids.len() && active_ids[id];
+        let trimmed = raw_name.trim();
+        let mark = if is_active { '*' } else { ' ' };
+        entry_buf.clear();
+        let _ = write!(entry_buf, "{id:02}{mark} ");
+        if !trimmed.is_empty() {
+            entry_buf.push_str(&crate::ui::text::safe_text(trimmed));
+        }
+        let color = if is_active {
+            PLAYING
+        } else if trimmed.is_empty() {
+            DIVIDER
+        } else {
+            MUTED
+        };
+        let cx = sect.x + u16::try_from(col).unwrap_or(0) * col_w;
+        let max_w = usize::from(col_w.saturating_sub(1));
+        let clipped = crate::ui::text::clip_ellipsis(&entry_buf, max_w, ascii);
+        line(frame, area, cx, body_y + row as u16, &clipped, color, ascii);
+    }
+}
+
+struct VoicePaneArea {
+    x: u16,
+    width: u16,
+    top_y: u16,
+    bottom_y: u16,
+    extended: bool,
+}
+
+fn render_active_voices(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &TimelineState,
+    view: &TrackerViewport,
+    ctx: &TrackerRenderContext<'_, '_>,
+    grid: &GridLayout,
+    pane: VoicePaneArea,
+) {
+    let Some(extras) = ctx.extras else { return };
+    let ascii = ctx.flags.ascii;
+    let x = pane.x;
+    let width = pane.width;
+    if width < 8 || pane.bottom_y <= pane.top_y {
+        return;
+    }
     let active_count = extras.channel_telemetry.iter().filter(|t| t.active).count();
     let header_title = format!("ACTIVE ({active_count}/{})", grid.total_ch);
 
@@ -1702,22 +2798,18 @@ fn render_trigger_pane(
         None
     };
 
-    let sub_y = if extended {
-        Some(grid.pane_top_y + 1)
-    } else if grid.table {
-        Some(grid.y_cursor + 1)
-    } else {
-        None
-    };
-    let hdr_y = if extended {
-        Some(grid.pane_top_y)
-    } else if grid.table {
-        Some(grid.y_cursor)
-    } else {
-        None
-    };
+    let sub_y = (pane.extended || grid.table).then_some(pane.top_y + 1);
+    let hdr_y = (pane.extended || grid.table).then_some(pane.top_y);
     if let Some(hy) = hdr_y {
-        line(frame, area, x, hy, &header_title, TEXT, ascii);
+        line(
+            frame,
+            area,
+            x,
+            hy,
+            &crate::ui::text::clip_ellipsis(&header_title, usize::from(width), ascii),
+            TEXT,
+            ascii,
+        );
     }
     if let Some(sy) = sub_y {
         let base_hdr = match (grid.pane_has_names, !extras.instrument_names.is_empty()) {
@@ -1749,12 +2841,13 @@ fn render_trigger_pane(
         }
     }
 
-    let pane_body_top = if extended {
-        grid.pane_top_y + 2
+    let pane_body_top = if pane.extended {
+        pane.top_y + 2
+    } else if grid.table {
+        pane.top_y + 3
     } else {
-        grid.body_top
+        pane.top_y
     };
-    let bottom_y = grid.body_top + grid.body_height as u16;
     let chan_vu = extras.channel_vu;
     let mut y = pane_body_top;
     let mut shown = 0usize;
@@ -1763,7 +2856,7 @@ fn render_trigger_pane(
         if !tel.active {
             continue;
         }
-        if y >= bottom_y {
+        if y >= pane.bottom_y {
             break;
         }
         let id = if !extras.instrument_names.is_empty() {
@@ -1843,33 +2936,13 @@ fn render_trigger_pane(
         y += 1;
         shown += 1;
     }
-    if shown == 0 && y < bottom_y {
+    if shown == 0 && y < pane.bottom_y {
         let idle = if view.row_count.is_some() {
             "No active voices"
         } else {
             "--"
         };
         line(frame, area, x, y, idle, MUTED, ascii);
-        y += 1;
-    }
-
-    let visible_rows_end = grid
-        .body_top
-        .saturating_add(u16::try_from(grid.row_count.min(grid.body_height)).unwrap_or(u16::MAX))
-        .min(bottom_y);
-    let divider_end_y = visible_rows_end.max(y).min(bottom_y);
-    let join_right = if ascii { "+" } else { "┤" };
-    let cross = if ascii { "+" } else { "┼" };
-    for dy in top_y..divider_end_y {
-        let sym =
-            if extended && (dy == grid.y_cursor - 1 || (grid.table && dy == grid.y_cursor + 2)) {
-                join_right
-            } else if !extended && grid.table && dy == grid.y_cursor + 2 {
-                cross
-            } else {
-                v_rule(ascii)
-            };
-        line(frame, area, grid.pane_x, dy, sym, DIVIDER, ascii);
     }
 }
 
@@ -1897,4 +2970,168 @@ fn render_est_vu(
         None,
         ascii,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio::tracker::{OrderRef, OrderRow, TrackerRequest};
+
+    fn fake_viewport(
+        order: usize,
+        pattern: usize,
+        order_count: usize,
+        row_count: usize,
+    ) -> TrackerViewport {
+        let rows = (0..row_count)
+            .map(|row| OrderRow {
+                order,
+                row,
+                cells: vec!["C-4 01 .. ...".to_owned(); 4],
+                globals: String::new(),
+            })
+            .collect();
+        TrackerViewport {
+            generation: 1,
+            request: TrackerRequest {
+                order,
+                order_start: 0,
+                order_len: order_count,
+                first_row: 0,
+                rows: 256,
+                first_channel: 0,
+                channels: 4,
+                globals: false,
+            },
+            orders: (0..order_count)
+                .map(|i| OrderRef {
+                    index: i,
+                    pattern: Some(if i == order { pattern } else { i + 10 }),
+                })
+                .collect(),
+            order_count,
+            row_count: Some(row_count),
+            rows,
+            audible: None,
+        }
+    }
+
+    #[test]
+    fn pane_width_is_full_bleed_monotonic_and_grid_dominant() {
+        let bounds = col_bounds(TrackerLayout::Detailed, true);
+        let pane_range = pane_bounds(0);
+        let mut prev_pane = 0u16;
+        for w in [170u16, 200, 240, 295, 296, 300, 380, 470] {
+            let pw = compute_pane_width(w, 5, 8, bounds, pane_range);
+            assert!(pw >= pane_range.0, "width {w}: pane {pw} below min");
+            assert!(
+                pw >= prev_pane,
+                "width {w}: pane {pw} shrank below {prev_pane}"
+            );
+            let grid_w = w - pw;
+            assert!(
+                u32::from(grid_w) * 100 >= u32::from(w) * 55,
+                "width {w}: grid_w {grid_w} fell below 55% dominance"
+            );
+            prev_pane = pw;
+        }
+
+        // 4-channel MOD on ultra-wide terminal must still keep grid >= 55% of width.
+        let mod_bounds = col_bounds(TrackerLayout::Detailed, false);
+        let pw_mod = compute_pane_width(470, 5, 4, mod_bounds, pane_bounds(16));
+        assert!(u32::from(470 - pw_mod) * 100 >= 470 * 55);
+    }
+
+    #[test]
+    fn continuous_stream_fills_tall_viewport_at_start_middle_end_and_loop() {
+        let v0 = fake_viewport(0, 10, 3, 64);
+        let v1 = fake_viewport(1, 11, 3, 64);
+        let v2 = fake_viewport(2, 12, 3, 64);
+        let cache = [v0.clone(), v1.clone(), v2.clone()];
+
+        // Start of song: clamped at Order 0 Row 0, filled downward by Order 1.
+        let start = build_row_stream(&v0, &cache, 0, 0, 120);
+        assert_eq!(start.len(), 120);
+        assert!(matches!(
+            start[0],
+            StreamLine::Row {
+                order: 0,
+                row_index: 0,
+                is_current_order: true,
+                ..
+            }
+        ));
+        assert!(matches!(
+            start[64],
+            StreamLine::OrderDivider {
+                order: 1,
+                is_loop_wrap: false,
+                ..
+            }
+        ));
+        assert!(matches!(
+            start[65],
+            StreamLine::Row {
+                order: 1,
+                row_index: 0,
+                is_current_order: false,
+                ..
+            }
+        ));
+
+        // Middle of song: Order 1 Row 10 sits at center (y = 60), framed by Order 0 & Order 2.
+        let mid = build_row_stream(&v1, &cache, 1, 10, 120);
+        assert_eq!(mid.len(), 120);
+        assert!(matches!(
+            mid[60],
+            StreamLine::Row {
+                order: 1,
+                row_index: 10,
+                is_current_order: true,
+                ..
+            }
+        ));
+        assert!(matches!(
+            mid[0],
+            StreamLine::Row {
+                order: 0,
+                is_current_order: false,
+                ..
+            }
+        ));
+        assert!(matches!(
+            mid[119],
+            StreamLine::Row {
+                order: 2,
+                is_current_order: false,
+                ..
+            }
+        ));
+
+        // End of song: last row of Order 2 pinned at bottom edge, filled upward by Order 1.
+        let end = build_row_stream(&v2, &cache, 2, 63, 120);
+        assert_eq!(end.len(), 120);
+        assert!(matches!(
+            end[119],
+            StreamLine::Row {
+                order: 2,
+                row_index: 63,
+                is_current_order: true,
+                ..
+            }
+        ));
+
+        // Tiny 1-order 64-row loop on a 120-row terminal wraps cleanly instead of leaving a void.
+        let solo = fake_viewport(0, 10, 1, 64);
+        let wrapped = build_row_stream(&solo, &[], 0, 10, 120);
+        assert_eq!(wrapped.len(), 120);
+        assert!(wrapped.iter().any(|l| matches!(
+            l,
+            StreamLine::OrderDivider {
+                order: 0,
+                is_loop_wrap: true,
+                ..
+            }
+        )));
+    }
 }

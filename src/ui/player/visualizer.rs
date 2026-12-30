@@ -740,7 +740,9 @@ pub(in crate::ui) fn render_channel_scopes_grid(
         2
     } else if area.width >= 120 {
         4
-    } else if area.width >= 72 {
+    } else if area.width >= 72
+        || (area.width >= 44 && ch_total > usize::from(area.height / 3).max(1))
+    {
         2
     } else {
         1

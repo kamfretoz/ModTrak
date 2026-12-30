@@ -1416,6 +1416,7 @@ fn render_timeline_tab(
                 user_ab_loop: matches!(app.ab_loop, (Some(_), Some(_))) || app.order_loop.is_some(),
                 midi_backend,
                 soundfont_info: app.soundfont_info.as_ref(),
+                cached_viewports: &app.timeline.viewport_cache,
                 gfx: gfx_target.as_mut(),
             },
         );
