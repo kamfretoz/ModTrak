@@ -258,7 +258,7 @@ impl SchematicGeom {
         let bot_sy = spk_mid + tri_h * 0.34;
         let split_x = (amp_l - tri_w * 0.42).max(cone_r + tri_h * 0.9);
         let y_knee_x = (split_x - (spk_mid - top_sy) * 0.72).max(cone_r + 8.0);
-        let out_lbl_x = (cone_r + 10.0 * u as f32 + y_knee_x) * 0.5;
+        let out_lbl_x = (cone_r + y_knee_x) * 0.5;
 
         Self {
             u,
@@ -1698,8 +1698,8 @@ fn draw_schematic_lit(
 
     let fork_h = sg.bot_sy - sg.top_sy;
     if fork_h >= 12.0 {
-        let ch_sc = if fork_h >= 26.0 * u as f32 { u } else { 1 };
-        let ch_x = (sg.cone_r + 4.0 * ch_sc as f32).round() as i32;
+        let ch_sc = if sg.cone_hh >= 6.0 * u as f32 { u } else { 1 };
+        let ch_cx = ((sg.cone_l + sg.cone_mid) * 0.5).round() as i32;
         let l_lbl_col = if l_clip {
             Rgba::rgb(tc.error)
         } else if l_hot {
@@ -1714,19 +1714,19 @@ fn draw_schematic_lit(
         } else {
             Rgba::with_alpha(tc.focus, 70)
         };
-        draw_text_4x5(
+        draw_text_4x5_centered(
             emit,
             "L",
-            ch_x,
-            (sg.top_sy + 2.0 * ch_sc as f32).round() as i32,
+            ch_cx,
+            sg.top_sy.round() as i32 - (5 * ch_sc) / 2,
             l_lbl_col,
             ch_sc,
         );
-        draw_text_4x5(
+        draw_text_4x5_centered(
             emit,
             "R",
-            ch_x,
-            (sg.bot_sy - 7.0 * ch_sc as f32).round() as i32,
+            ch_cx,
+            sg.bot_sy.round() as i32 - (5 * ch_sc) / 2,
             r_lbl_col,
             ch_sc,
         );
