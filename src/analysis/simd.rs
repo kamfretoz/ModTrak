@@ -1,46 +1,47 @@
 //! Portable kernels for the visualization analyzer.
 
-use rustfft::num_complex::Complex;
+use realfft::num_complex::Complex;
 
 use modtrak_audio_core::simd::sanitize_sample;
 
 use super::{FLOOR_DB, analyzer::MinMax};
 
-/// Pack stereo samples multiplied by a real window into the complex FFT input buffer.
-pub fn window_stereo(src: &[[f32; 2]], window: &[f32], dst: &mut [Complex<f32>]) {
-    assert_eq!(src.len(), window.len(), "window_stereo length mismatch");
-    assert_eq!(src.len(), dst.len(), "window_stereo length mismatch");
-    scalar::window_stereo(src, window, dst);
+/// De-interleave stereo samples multiplied by a real window into separate L/R `realfft` inputs.
+pub fn window_stereo_real(src: &[[f32; 2]], window: &[f32], dst_l: &mut [f32], dst_r: &mut [f32]) {
+    assert_eq!(
+        src.len(),
+        window.len(),
+        "window_stereo_real length mismatch"
+    );
+    assert_eq!(src.len(), dst_l.len(), "window_stereo_real length mismatch");
+    assert_eq!(src.len(), dst_r.len(), "window_stereo_real length mismatch");
+    for (((&frame, &weight), l), r) in src.iter().zip(window).zip(dst_l).zip(dst_r) {
+        *l = frame[0] * weight;
+        *r = frame[1] * weight;
+    }
 }
 
-/// Fold conjugate-mirror complex FFT bins into summed stereo power (`|X[k]|^2 + |X[N-k]|^2`).
-pub fn norm_fold_mirror(src: &[Complex<f32>], scale: f32, dst: &mut [f32]) {
-    let n = src.len();
+/// Convert separate L/R `realfft` complex spectra (`0..=N/2`) into scaled L, R, and summed power bins.
+pub fn real_spectrum_power(
+    spec_l: &[Complex<f32>],
+    spec_r: &[Complex<f32>],
+    scale: f32,
+    dst_l: &mut [f32],
+    dst_r: &mut [f32],
+    dst_sum: &mut [f32],
+) {
+    let bins = spec_l.len();
     assert!(
-        n >= 2 && n.is_multiple_of(2) && dst.len() == n / 2 + 1,
-        "norm_fold_mirror length mismatch"
+        spec_r.len() == bins && dst_l.len() == bins && dst_r.len() == bins && dst_sum.len() == bins,
+        "real_spectrum_power length mismatch"
     );
-    scalar::norm_fold_mirror(src, scale, dst);
-}
-
-/// Unpack separate left (`re`) and right (`im`) power spectra from the packed complex FFT buffer.
-pub fn norm_fold_lr(src: &[Complex<f32>], scale: f32, dst_l: &mut [f32], dst_r: &mut [f32]) {
-    let n = src.len();
-    let bins = n / 2 + 1;
-    assert!(
-        n >= 2 && n.is_multiple_of(2) && dst_l.len() == bins && dst_r.len() == bins,
-        "norm_fold_lr length mismatch"
-    );
-    let half_scale = 0.5 * scale;
+    let lr_scale = 2.0 * scale;
     for k in 0..bins {
-        let a = src[k];
-        let b = src[(n - k) % n];
-        let lr = a.re + b.re;
-        let li = a.im - b.im;
-        let rr = a.im + b.im;
-        let ri = a.re - b.re;
-        dst_l[k] = half_scale * (lr * lr + li * li);
-        dst_r[k] = half_scale * (rr * rr + ri * ri);
+        let pl = lr_scale * spec_l[k].norm_sqr();
+        let pr = lr_scale * spec_r[k].norm_sqr();
+        dst_l[k] = pl;
+        dst_r[k] = pr;
+        dst_sum[k] = pl + pr;
     }
 }
 
@@ -153,26 +154,7 @@ pub fn project_xy_scope(
 }
 
 pub mod scalar {
-    use rustfft::num_complex::Complex;
-
     use super::{MinMax, sanitize_sample};
-
-    pub fn window_stereo(src: &[[f32; 2]], window: &[f32], dst: &mut [Complex<f32>]) {
-        for ((out, frame), weight) in dst.iter_mut().zip(src).zip(window) {
-            *out = Complex::new(frame[0] * weight, frame[1] * weight);
-        }
-    }
-
-    pub fn norm_fold_mirror(src: &[Complex<f32>], scale: f32, dst: &mut [f32]) {
-        let n = src.len();
-        for (k, out) in dst.iter_mut().enumerate() {
-            let a = src[k];
-            let b = src[(n - k) % n];
-            let norm_a = a.re * a.re + a.im * a.im;
-            let norm_b = b.re * b.re + b.im * b.im;
-            *out = scale * (norm_a + norm_b);
-        }
-    }
 
     pub fn minmax_stereo(src: &[[f32; 2]], acc: ([f32; 2], [f32; 2])) -> ([f32; 2], [f32; 2]) {
         let (mut min, mut max) = acc;

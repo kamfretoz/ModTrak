@@ -1,6 +1,6 @@
 use std::{collections::VecDeque, f32::consts::TAU, sync::Arc};
 
-use rustfft::{Fft, FftPlanner, num_complex::Complex};
+use realfft::{RealFftPlanner, RealToComplex, num_complex::Complex};
 
 use super::{FLOOR_DB, analyzer::AnalysisError, simd};
 
@@ -74,9 +74,12 @@ pub fn band_ranges(rate: u32, window: usize) -> [(u16, u16); BANDS] {
 pub struct Spectral {
     rate: u32,
     enabled: bool,
-    fft: Arc<dyn Fft<f32>>,
+    fft: Arc<dyn RealToComplex<f32>>,
     scratch: Vec<Complex<f32>>,
-    buffer: Vec<Complex<f32>>,
+    input_l: Vec<f32>,
+    input_r: Vec<f32>,
+    spec_l: Vec<Complex<f32>>,
+    spec_r: Vec<Complex<f32>>,
     window: [f32; WINDOW],
     norm_scale: f32,
     band_ranges: [(u16, u16); BANDS],
@@ -101,13 +104,16 @@ impl Spectral {
         if rate <= 40 {
             return Err(AnalysisError::InvalidSampleRate(rate));
         }
-        let fft = FftPlanner::<f32>::new().plan_fft_forward(WINDOW);
+        let fft = RealFftPlanner::<f32>::new().plan_fft_forward(WINDOW);
         let window = hann::<WINDOW>();
         Ok(Self {
             rate,
             enabled: true,
-            scratch: vec![Complex::default(); fft.get_inplace_scratch_len()],
-            buffer: vec![Complex::default(); WINDOW],
+            scratch: fft.make_scratch_vec(),
+            input_l: fft.make_input_vec(),
+            input_r: fft.make_input_vec(),
+            spec_l: fft.make_output_vec(),
+            spec_r: fft.make_output_vec(),
             fft,
             norm_scale: norm_scale(&window),
             window,
@@ -258,26 +264,43 @@ impl Spectral {
         let mut bin_l = [0.0_f32; WINDOW / 2 + 1];
         let mut bin_r = [0.0_f32; WINDOW / 2 + 1];
         let tail = WINDOW - self.position;
-        simd::window_stereo(
+        simd::window_stereo_real(
             &self.pcm[self.position..],
             &self.window[..tail],
-            &mut self.buffer[..tail],
+            &mut self.input_l[..tail],
+            &mut self.input_r[..tail],
         );
-        simd::window_stereo(
+        simd::window_stereo_real(
             &self.pcm[..self.position],
             &self.window[tail..],
-            &mut self.buffer[tail..],
+            &mut self.input_l[tail..],
+            &mut self.input_r[tail..],
         );
-        self.fft
-            .process_with_scratch(&mut self.buffer, &mut self.scratch);
-        simd::norm_fold_mirror(&self.buffer, self.norm_scale, &mut bin_power);
+        if self
+            .fft
+            .process_with_scratch(&mut self.input_l, &mut self.spec_l, &mut self.scratch)
+            .is_err()
+            || self
+                .fft
+                .process_with_scratch(&mut self.input_r, &mut self.spec_r, &mut self.scratch)
+                .is_err()
+        {
+            return;
+        }
+        simd::real_spectrum_power(
+            &self.spec_l,
+            &self.spec_r,
+            self.norm_scale,
+            &mut bin_l,
+            &mut bin_r,
+            &mut bin_power,
+        );
         simd::accumulate_bands_and_db(
             &bin_power,
             &self.band_ranges,
             &mut self.bands,
             &mut self.power_sum,
         );
-        simd::norm_fold_lr(&self.buffer, self.norm_scale, &mut bin_l, &mut bin_r);
         simd::accumulate_bands_and_db(
             &bin_l,
             &self.band_ranges,

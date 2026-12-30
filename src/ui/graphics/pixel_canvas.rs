@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 pub use tiny_skia::{LineCap, LineJoin, PathBuilder};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,9 +95,32 @@ pub struct PixelCanvas {
     pub width: u32,
     pub height: u32,
     pub data: Vec<u8>,
+    shared: Arc<Vec<u8>>,
+    spare: Arc<Vec<u8>>,
 }
 
 impl PixelCanvas {
+    /// Returns a zero-copy handle to the last committed RGBA frame (for cache hits).
+    pub fn share_unchanged(&self) -> Arc<Vec<u8>> {
+        if self.shared.is_empty() && !self.data.is_empty() {
+            Arc::new(self.data.clone())
+        } else {
+            Arc::clone(&self.shared)
+        }
+    }
+
+    /// Rotates `self.data` into a triple-buffered `Arc<Vec<u8>>` without copying or
+    /// reallocating once the presenter releases previous frames.
+    pub fn commit_shared(&mut self) -> Arc<Vec<u8>> {
+        std::mem::swap(&mut self.shared, &mut self.spare);
+        if let Some(recycled) = Arc::get_mut(&mut self.shared) {
+            std::mem::swap(&mut self.data, recycled);
+        } else {
+            self.shared = Arc::new(self.data.clone());
+        }
+        Arc::clone(&self.shared)
+    }
+
     pub fn resize_clear(&mut self, width: u32, height: u32, bg: Rgba) {
         self.width = width;
         self.height = height;

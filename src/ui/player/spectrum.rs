@@ -751,8 +751,10 @@ fn spectrum_kitty(
                 }
             }
             cache.1 = content_hash;
+            cache.2.commit_shared()
+        } else {
+            cache.2.share_unchanged()
         }
-        cache.2.data.clone()
     });
 
     target.frame_gfx.push(GraphicPlacement {
@@ -1116,8 +1118,10 @@ fn spectrogram_kitty(
                 }
             }
             cache.hash = content_hash;
+            cache.canvas.commit_shared()
+        } else {
+            cache.canvas.share_unchanged()
         }
-        cache.canvas.data.clone()
     });
 
     target.frame_gfx.push(GraphicPlacement {

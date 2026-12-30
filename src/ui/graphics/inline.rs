@@ -1,4 +1,4 @@
-use std::{fmt::Write as _, io::Write};
+use std::{fmt::Write as _, io::Write, sync::Arc};
 
 use ratatui::layout::Rect;
 
@@ -126,7 +126,7 @@ pub struct GraphicPlacement {
     pub width: u32,
     pub height: u32,
     pub opaque: bool,
-    pub rgba: Vec<u8>,
+    pub rgba: Arc<Vec<u8>>,
 }
 
 pub type GraphicsFrame = Vec<GraphicPlacement>;
@@ -215,47 +215,20 @@ impl PixelTarget<'_> {
 }
 
 pub fn encode_base64(input: &[u8], out: &mut Vec<u8>) {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let needed = input.len().div_ceil(3) * 4;
-    out.reserve(needed);
-    let (chunks, rem) = input.as_chunks::<3>();
-    for &[b0, b1, b2] in chunks {
-        let n = (u32::from(b0) << 16) | (u32::from(b1) << 8) | u32::from(b2);
-        out.push(TABLE[((n >> 18) & 0x3F) as usize]);
-        out.push(TABLE[((n >> 12) & 0x3F) as usize]);
-        out.push(TABLE[((n >> 6) & 0x3F) as usize]);
-        out.push(TABLE[(n & 0x3F) as usize]);
-    }
-    match rem {
-        [b0] => {
-            let n = u32::from(*b0) << 16;
-            out.push(TABLE[((n >> 18) & 0x3F) as usize]);
-            out.push(TABLE[((n >> 12) & 0x3F) as usize]);
-            out.push(b'=');
-            out.push(b'=');
-        }
-        [b0, b1] => {
-            let n = (u32::from(*b0) << 16) | (u32::from(*b1) << 8);
-            out.push(TABLE[((n >> 18) & 0x3F) as usize]);
-            out.push(TABLE[((n >> 12) & 0x3F) as usize]);
-            out.push(TABLE[((n >> 6) & 0x3F) as usize]);
-            out.push(b'=');
-        }
-        _ => {}
-    }
+    base64_simd::STANDARD.encode_append(input, out);
 }
 
 /// Base64-encodes RGB bytes directly from an RGBA buffer, dropping the alpha channel.
 pub fn encode_base64_rgb_from_rgba(rgba: &[u8], out: &mut Vec<u8>) {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const CHUNK_PIXELS: usize = 1024;
     let (pixels, _) = rgba.as_chunks::<4>();
     out.reserve(pixels.len() * 4);
-    for &[r, g, b, _] in pixels {
-        let n = (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b);
-        out.push(TABLE[((n >> 18) & 0x3F) as usize]);
-        out.push(TABLE[((n >> 12) & 0x3F) as usize]);
-        out.push(TABLE[((n >> 6) & 0x3F) as usize]);
-        out.push(TABLE[(n & 0x3F) as usize]);
+    let mut rgb = [0u8; CHUNK_PIXELS * 3];
+    for chunk in pixels.chunks(CHUNK_PIXELS) {
+        for (dst, &[r, g, b, _]) in rgb.as_chunks_mut::<3>().0.iter_mut().zip(chunk) {
+            *dst = [r, g, b];
+        }
+        base64_simd::STANDARD.encode_append(&rgb[..chunk.len() * 3], out);
     }
 }
 
@@ -635,24 +608,12 @@ pub fn encode_sixel(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
     out
 }
 
-fn crc32_ieee(data: &[u8]) -> u32 {
-    let mut crc = 0xFFFF_FFFF_u32;
-    for &byte in data {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            let mask = 0_u32.wrapping_sub(crc & 1);
-            crc = (crc >> 1) ^ (0xEDB8_8320_u32 & mask);
-        }
-    }
-    !crc
-}
-
 fn push_png_chunk(out: &mut Vec<u8>, tag: &[u8; 4], payload: &[u8]) {
     out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
     let start = out.len();
     out.extend_from_slice(tag);
     out.extend_from_slice(payload);
-    let crc = crc32_ieee(&out[start..]);
+    let crc = crc32fast::hash(&out[start..]);
     out.extend_from_slice(&crc.to_be_bytes());
 }
 
@@ -1434,5 +1395,38 @@ mod tests {
             parse_windows_probe_with_term(b"\x1b[?61;6c", None),
             KittySupport::None
         );
+    }
+
+    #[test]
+    fn base64_helpers_match_rfc4648_and_strip_alpha() {
+        let mut out = b"prefix:".to_vec();
+        encode_base64(b"foobar", &mut out);
+        assert_eq!(out, b"prefix:Zm9vYmFy");
+
+        out.clear();
+        encode_base64(b"f", &mut out);
+        assert_eq!(out, b"Zg==");
+        out.clear();
+        encode_base64(b"fo", &mut out);
+        assert_eq!(out, b"Zm8=");
+
+        // Multi-chunk RGBA (>1024 pixels) plus 2 trailing bytes must strip alpha cleanly.
+        let pixel_count = 1029usize;
+        let mut rgba = Vec::with_capacity(pixel_count * 4 + 2);
+        let mut rgb = Vec::with_capacity(pixel_count * 3);
+        for i in 0..pixel_count {
+            let r = (i & 0xff) as u8;
+            let g = ((i * 7) & 0xff) as u8;
+            let b = ((i * 13) & 0xff) as u8;
+            rgba.extend_from_slice(&[r, g, b, 0xaa]);
+            rgb.extend_from_slice(&[r, g, b]);
+        }
+        rgba.extend_from_slice(&[0xde, 0xad]);
+
+        let mut expected = Vec::new();
+        encode_base64(&rgb, &mut expected);
+        let mut actual = Vec::new();
+        encode_base64_rgb_from_rgba(&rgba, &mut actual);
+        assert_eq!(actual, expected);
     }
 }

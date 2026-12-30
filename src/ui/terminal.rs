@@ -162,7 +162,7 @@ impl AnsiEncoder {
         let mut last_cursor: Option<(u16, u16)> = None;
         let mut styled = false;
 
-        for (x, y, cell) in prev.diff(next) {
+        for (x, y, cell) in prev.diff_iter(next) {
             if !matches!(last_cursor, Some((cx, cy)) if cx == x && cy == y) {
                 self.out.extend_from_slice(b"\x1b[");
                 push_u16(&mut self.out, y.saturating_add(1));

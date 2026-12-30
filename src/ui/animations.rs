@@ -131,6 +131,7 @@ pub struct UiFx {
 
     last_tab: Option<ActiveTab>,
     prev_tab_body: RetainedRegion,
+    prev_tab_capture_at: Option<Instant>,
     outgoing_tab: RetainedRegion,
     tab_slide: Spring<f32>,
     tab_slide_just_started: bool,
@@ -141,7 +142,6 @@ pub struct UiFx {
     nav_pill_w: Spring<f32>,
 
     last_order: Option<usize>,
-    prev_order_grid: RetainedRegion,
     outgoing_order: RetainedRegion,
     order_scratch: Buffer,
     order_slide: Spring<f32>,
@@ -196,6 +196,7 @@ impl Default for UiFx {
 
             last_tab: None,
             prev_tab_body: RetainedRegion::default(),
+            prev_tab_capture_at: None,
             outgoing_tab: RetainedRegion::default(),
             tab_slide: slide_spring(0.0, 0.005),
             tab_slide_just_started: false,
@@ -206,7 +207,6 @@ impl Default for UiFx {
             nav_pill_w: slide_spring(0.0, NAV_PILL_EPSILON),
 
             last_order: None,
-            prev_order_grid: RetainedRegion::default(),
             outgoing_order: RetainedRegion::default(),
             order_scratch: Buffer::default(),
             order_slide: slide_spring(0.0, 0.005),
@@ -367,6 +367,7 @@ impl UiFx {
                 };
                 std::mem::swap(&mut self.outgoing_tab, &mut self.prev_tab_body);
                 self.prev_tab_body.invalidate();
+                self.prev_tab_capture_at = None;
                 self.tab_slide = slide_spring(dir, self.slide_epsilon());
                 self.tab_slide.to(0.0);
                 self.tab_slide_just_started = true;
@@ -417,7 +418,7 @@ impl UiFx {
     }
 
     /// Synchronizes order changes on the Patterns screen.
-    pub fn notify_order(&mut self, order: usize, _grid_area: Rect, live_rollover: bool) {
+    pub fn notify_order(&mut self, order: usize, grid_area: Rect, live_rollover: bool) {
         if let Some(prev) = self.last_order
             && prev != order
             && !self.reduced_motion
@@ -428,8 +429,24 @@ impl UiFx {
                 self.outgoing_order.invalidate();
             } else {
                 let dir = if order > prev { 1.0 } else { -1.0 };
-                std::mem::swap(&mut self.outgoing_order, &mut self.prev_order_grid);
-                self.prev_order_grid.invalidate();
+                if self.prev_tab_body.valid
+                    && grid_area.width > 0
+                    && grid_area.height > 0
+                    && grid_area.x >= self.prev_tab_body.rect.x
+                    && grid_area.y >= self.prev_tab_body.rect.y
+                {
+                    let rel = Rect::new(
+                        grid_area.x - self.prev_tab_body.rect.x,
+                        grid_area.y - self.prev_tab_body.rect.y,
+                        grid_area.width,
+                        grid_area.height,
+                    );
+                    copy_region_into(&self.prev_tab_body.buf, rel, &mut self.outgoing_order.buf);
+                    self.outgoing_order.rect = grid_area;
+                    self.outgoing_order.valid = true;
+                } else {
+                    self.outgoing_order.invalidate();
+                }
                 self.order_slide = slide_spring(dir, self.slide_epsilon());
                 self.order_slide.to(0.0);
                 self.order_pill_pulse = 0.65;
@@ -779,18 +796,12 @@ impl UiFx {
                     &self.order_scratch,
                     *self.order_slide.value(),
                 );
-                self.prev_order_grid.rect = grid_rect;
-                std::mem::swap(&mut self.prev_order_grid.buf, &mut self.order_scratch);
-                self.prev_order_grid.valid = true;
-            } else {
-                self.prev_order_grid.capture(frame.buffer_mut(), grid_rect);
             }
         } else {
-            self.prev_order_grid.invalidate();
             self.outgoing_order.invalidate();
         }
 
-        // 2. Tab body horizontal slide
+        // 2. Tab body horizontal slide (throttled steady-state snapshot during playback)
         if body_rect.width > 0 {
             self.last_body_width = body_rect.width;
         }
@@ -805,6 +816,7 @@ impl UiFx {
             // Capture clean incoming body into `prev_tab_body.buf` before compositing,
             // so rapid tab switches always slide out a clean frame with zero extra copies.
             self.prev_tab_body.capture(frame.buffer_mut(), body_rect);
+            self.prev_tab_capture_at = self.last_tick;
             composite_slide_from_scratch(
                 frame.buffer_mut(),
                 body_rect,
@@ -813,7 +825,19 @@ impl UiFx {
                 *self.tab_slide.value(),
             );
         } else {
-            self.prev_tab_body.capture(frame.buffer_mut(), body_rect);
+            let need_capture = !self.prev_tab_body.valid
+                || self.prev_tab_body.rect != body_rect
+                || !playing
+                || self.order_slide.is_running()
+                || self.last_tick.is_none_or(|now| {
+                    self.prev_tab_capture_at.is_none_or(|at| {
+                        now.saturating_duration_since(at) >= Duration::from_millis(80)
+                    })
+                });
+            if need_capture {
+                self.prev_tab_body.capture(frame.buffer_mut(), body_rect);
+                self.prev_tab_capture_at = self.last_tick;
+            }
         }
 
         // 3. Modal backdrop dim
@@ -1042,6 +1066,7 @@ pub fn render_subcell_bar(
         // 55% along SURFACE -> DIVIDER so themed_scalar preserves the DIVIDER axis.
         Color::Rgb(66, 75, 79)
     };
+    let lut = crate::ui::theme::meter_lut();
     let mut sym_buf = [0u8; 4];
     for col in 0..width {
         let cell_x = x.saturating_add(col);
@@ -1052,7 +1077,7 @@ pub fn render_subcell_bar(
         let base_color = if ascii {
             Color::Reset
         } else {
-            meter_gradient_color(ratio)
+            lut[(ratio * 255.0).round().clamp(0.0, 255.0) as usize]
         };
         let eighths = total_eighths.saturating_sub(col * 8).min(8);
         if peak_col == Some(col) && eighths < 8 {
@@ -1078,6 +1103,7 @@ fn apply_logo_shimmer(buf: &mut Buffer, logo_rect: Rect, _phase: f32, energy: f3
         return;
     }
     let boost = (energy * 0.28).clamp(0.0, 0.28);
+    let mut last = (Color::Reset, Color::Reset);
     for y in logo_rect.y..logo_rect.bottom() {
         for x in logo_rect.x..logo_rect.right() {
             let Some(cell) = buf.cell_mut((x, y)) else {
@@ -1086,7 +1112,13 @@ fn apply_logo_shimmer(buf: &mut Buffer, logo_rect: Rect, _phase: f32, energy: f3
             if cell.symbol() == " " {
                 continue;
             }
-            cell.fg = lerp_color(cell.fg, TEXT, boost);
+            cell.fg = if cell.fg == last.0 {
+                last.1
+            } else {
+                let out = lerp_color(cell.fg, TEXT, boost);
+                last = (cell.fg, out);
+                out
+            };
         }
     }
 }

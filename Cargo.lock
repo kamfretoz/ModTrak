@@ -263,6 +263,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
+name = "base64-simd"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "339abbe78e73178762e23bea9dfd08e697eb3f3301cd4be981c0f78ba5859195"
+dependencies = [
+ "outref",
+ "vsimd",
+]
+
+[[package]]
 name = "bindgen"
 version = "0.72.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2126,11 +2136,13 @@ dependencies = [
  "async-channel",
  "async-io",
  "audio_thread_priority",
+ "base64-simd",
  "block2",
  "chrono",
  "clap",
  "clap_complete",
  "cpal",
+ "crc32fast",
  "crokey",
  "crossterm 0.29.0",
  "directories",
@@ -2157,9 +2169,9 @@ dependencies = [
  "opus-pure",
  "rand 0.9.5",
  "ratatui",
+ "realfft",
  "ringbuf",
  "rusqlite",
- "rustfft",
  "rustix 1.1.6",
  "serde",
  "shlex 2.0.1",
@@ -2171,6 +2183,7 @@ dependencies = [
  "triple_buffer",
  "tui-input",
  "unarc-rs",
+ "unicode-width",
  "vorbis-enc",
  "walkdir",
  "windows",
@@ -2653,6 +2666,12 @@ dependencies = [
  "futures-core",
  "pin-project-lite",
 ]
+
+[[package]]
+name = "outref"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1a80800c0488c3a21695ea981a54918fbb37abf04f4d0720c453632255e2ff0e"
 
 [[package]]
 name = "oxideav-nsf"
@@ -3215,6 +3234,15 @@ checksum = "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
 dependencies = [
  "crossbeam-deque",
  "crossbeam-utils",
+]
+
+[[package]]
+name = "realfft"
+version = "3.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "538895ccf2006b473aafbe8d72770e21038961ab67aae34f3c577485fc703a7d"
+dependencies = [
+ "rustfft",
 ]
 
 [[package]]
@@ -4328,6 +4356,12 @@ name = "vorbis-enc"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7cdd0bc4af1d1d870947ed0db11833d35d14def0fa662e5b6bb89099d26b9eda"
+
+[[package]]
+name = "vsimd"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c3082ca00d5a5ef149bb8b555a72ae84c9c59f7250f013ac822ac2e49b19c64"
 
 [[package]]
 name = "vtparse"

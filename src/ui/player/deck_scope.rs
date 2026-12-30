@@ -216,8 +216,10 @@ pub(super) fn render_deck_scope_kitty(
                 DeckScopeMode::XyScope => {}
             }
             st.cached_hash = content_hash;
+            (content_hash, st.canvas.commit_shared())
+        } else {
+            (content_hash, st.canvas.share_unchanged())
         }
-        (content_hash, st.canvas.data.clone())
     });
 
     target.frame_gfx.push(GraphicPlacement {

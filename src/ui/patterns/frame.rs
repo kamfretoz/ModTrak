@@ -406,10 +406,17 @@ fn build_chrome(
             let vis_ch = vp.request.channels.max(1);
             let ch_end = (state.first_channel + vis_ch).min(total_ch.max(state.first_channel + 1));
             let wide = area.width >= 100;
-            let sidebar_shown = state.layout == crate::ui::timeline::TrackerLayout::Detailed
-                && view.density != UiDensity::Compact
-                && inner.width >= 104
-                && !view.channel_telemetry.is_empty();
+            let has_volume = super::tracker_view::format_has_volume_column(
+                meta.map_or("", |m| m.extra.format_short.as_str()),
+            );
+            let sidebar_shown = super::tracker_view::sidebar_visible(
+                state.layout,
+                view.density,
+                inner.width,
+                !view.channel_telemetry.is_empty(),
+                total_ch,
+                has_volume,
+            );
             if !state.follow
                 && !sidebar_shown
                 && state.subview == TrackerSubView::Pattern

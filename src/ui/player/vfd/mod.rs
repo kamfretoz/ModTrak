@@ -457,8 +457,10 @@ pub(in crate::ui) fn render_vfd(
                 }
             }
             cache.last_hash = content_hash;
+            cache.out.commit_shared()
+        } else {
+            cache.out.share_unchanged()
         }
-        cache.out.data.clone()
     });
 
     target.frame_gfx.push(GraphicPlacement {

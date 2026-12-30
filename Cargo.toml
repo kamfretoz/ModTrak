@@ -80,7 +80,7 @@ midly = { version = "=0.5.3", default-features = false, features = ["std", "stri
 cpal = { version = "=0.18.2", features = ["pulseaudio"] }
 midir = { version = "0.11", optional = true }
 ringbuf = "=0.5.2"
-rustfft = "6"
+realfft = "3.5"
 tachyonfx = "=0.25.2"
 animate = { version = "0.8.0", features = ["ratatui"] }
 serde.workspace = true
@@ -99,7 +99,10 @@ clap_complete = "4"
 log = "0.4"
 fern = "0.7"
 triple_buffer = "9.0.1"
-flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+crc32fast = "1"
+base64-simd = "0.8"
+unicode-width = "0.2"
 flacenc = { version = "0.5", default-features = false }
 vorbis-enc = "0.1"
 opus-pure = "0.2"

@@ -1543,8 +1543,10 @@ fn render_chamfer_kitty(
                 );
             }
             cache.0 = content_hash;
+            cache.1.commit_shared()
+        } else {
+            cache.1.share_unchanged()
         }
-        cache.1.data.clone()
     });
 
     app.graphics_frame.push(kitty::GraphicPlacement {
@@ -1640,7 +1642,7 @@ fn crop_placements_around(frame: &mut kitty::GraphicsFrame, occ: Rect) {
                 width: cw,
                 height: ch,
                 opaque: p.opaque,
-                rgba,
+                rgba: std::sync::Arc::new(rgba),
             });
         }
     }

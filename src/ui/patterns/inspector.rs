@@ -435,8 +435,10 @@ fn render_sample_waveform_kitty(
                     .draw_vline(lx1, 0, ph as i32 - 1, Rgba::rgb(tc.warning));
             }
             cache.0 = content_hash;
+            cache.1.commit_shared()
+        } else {
+            cache.1.share_unchanged()
         }
-        cache.1.data.clone()
     });
 
     target.frame_gfx.push(GraphicPlacement {
@@ -804,8 +806,10 @@ fn render_envelope_graph_kitty(
                 cache.1.draw_disc_aa(px, py, 3.0, Rgba::rgb(pt_col));
             }
             cache.0 = content_hash;
+            cache.1.commit_shared()
+        } else {
+            cache.1.share_unchanged()
         }
-        cache.1.data.clone()
     });
 
     target.frame_gfx.push(GraphicPlacement {

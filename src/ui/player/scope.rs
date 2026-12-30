@@ -939,8 +939,10 @@ fn render_kitty_goniometer(
                 );
             }
             cache.0 = content_hash;
+            cache.1.commit_shared()
+        } else {
+            cache.1.share_unchanged()
         }
-        cache.1.data.clone()
     });
     target.frame_gfx.push(GraphicPlacement {
         slot: target.slot,
@@ -1141,8 +1143,10 @@ fn render_kitty_stereo(
                 }
             }
             cache.0 = content_hash;
+            cache.1.commit_shared()
+        } else {
+            cache.1.share_unchanged()
         }
-        cache.1.data.clone()
     });
 
     target.frame_gfx.push(GraphicPlacement {

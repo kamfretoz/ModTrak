@@ -639,8 +639,10 @@ fn render_kitty_piano_roll(
                 cache.1.draw_vline(x, 0, ph as i32 - 1, Rgba::rgb(tc.focus));
             }
             cache.0 = content_hash;
+            cache.1.commit_shared()
+        } else {
+            cache.1.share_unchanged()
         }
-        cache.1.data.clone()
     });
 
     target.frame_gfx.push(GraphicPlacement {

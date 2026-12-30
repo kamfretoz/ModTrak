@@ -1,5 +1,7 @@
 use std::{borrow::Cow, path::Path, time::Duration};
 
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
 #[inline]
 fn is_unsafe_text_char(c: char) -> bool {
     c.is_control()
@@ -10,7 +12,9 @@ fn is_unsafe_text_char(c: char) -> bool {
 }
 
 pub(in crate::ui) fn safe_text(text: &str) -> Cow<'_, str> {
-    if !text.chars().any(is_unsafe_text_char) {
+    if text.bytes().all(|b| b.is_ascii() && !b.is_ascii_control())
+        || !text.chars().any(is_unsafe_text_char)
+    {
         return Cow::Borrowed(text);
     }
     let mut out = String::with_capacity(text.len());
@@ -26,19 +30,26 @@ pub(in crate::ui) fn safe_text(text: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
+#[inline]
 pub(in crate::ui) fn display_width(text: &str) -> usize {
-    ratatui::text::Span::raw(text).width()
+    if text.bytes().all(|b| (0x20..0x7f).contains(&b)) {
+        text.len()
+    } else {
+        UnicodeWidthStr::width(text)
+    }
 }
 
 pub(in crate::ui) fn clip_cells(text: &str, max_cells: usize) -> &str {
     if max_cells == 0 {
         return "";
     }
+    if text.bytes().all(|b| (0x20..0x7f).contains(&b)) {
+        return &text[..text.len().min(max_cells)];
+    }
     let mut end = 0usize;
     let mut used = 0usize;
-    let mut buf = [0u8; 4];
     for (idx, ch) in text.char_indices() {
-        let w = display_width(ch.encode_utf8(&mut buf));
+        let w = UnicodeWidthChar::width(ch).unwrap_or(0);
         if used + w > max_cells {
             break;
         }
@@ -91,11 +102,14 @@ pub(in crate::ui) fn tail_clip(text: &str, max_cells: usize, ascii: bool) -> Cow
         return Cow::Borrowed("");
     }
     let budget = max_cells - ell_w;
+    if text.bytes().all(|b| (0x20..0x7f).contains(&b)) {
+        let start = text.len().saturating_sub(budget);
+        return Cow::Owned(format!("{ellipsis}{}", &text[start..]));
+    }
     let mut used = 0usize;
     let mut start = text.len();
-    let mut buf = [0u8; 4];
     for (idx, ch) in text.char_indices().rev() {
-        let w = display_width(ch.encode_utf8(&mut buf));
+        let w = UnicodeWidthChar::width(ch).unwrap_or(0);
         if used + w > budget {
             break;
         }

@@ -359,8 +359,10 @@ fn render_xy_scope_kitty(
                 }
             }
             st.cached_hash = content_hash;
+            (content_hash, st.canvas.commit_shared())
+        } else {
+            (content_hash, st.canvas.share_unchanged())
         }
-        (content_hash, st.canvas.data.clone())
     });
 
     target.frame_gfx.push(GraphicPlacement {
@@ -1779,8 +1781,10 @@ fn render_center_piano_kitty(
                 }
             }
             cache.0 = content_hash;
+            cache.1.commit_shared()
+        } else {
+            cache.1.share_unchanged()
         }
-        cache.1.data.clone()
     });
 
     target.frame_gfx.push(GraphicPlacement {

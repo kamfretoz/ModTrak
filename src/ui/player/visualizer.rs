@@ -615,8 +615,10 @@ fn render_stacked_scopes(frame: &mut Frame<'_>, area: Rect, view: &mut Visualize
                     );
                 }
                 cache.0 = content_hash;
+                cache.1.commit_shared()
+            } else {
+                cache.1.share_unchanged()
             }
-            cache.1.data.clone()
         });
 
         target.frame_gfx.push(GraphicPlacement {
@@ -954,8 +956,10 @@ pub(in crate::ui) fn render_channel_scopes_grid(
                     );
                 }
                 cache.0 = content_hash;
+                cache.1.commit_shared()
+            } else {
+                cache.1.share_unchanged()
             }
-            cache.1.data.clone()
         });
 
         target.frame_gfx.push(GraphicPlacement {

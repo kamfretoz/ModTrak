@@ -1,13 +1,14 @@
 use std::{
     cell::RefCell,
     collections::hash_map::DefaultHasher,
+    fmt::Write as _,
     hash::{Hash, Hasher},
 };
 
 use crate::audio::tracker::CHANNEL_SCOPE_SAMPLES;
 use ratatui::{
     Frame,
-    layout::Rect,
+    layout::{Constraint, Flex, Layout, Rect},
     style::{Color, Modifier, Style},
 };
 
@@ -24,8 +25,11 @@ use super::{
 };
 
 const DEFAULT_ROW_LABEL: u16 = 6;
-const PANE_MIN_AREA: u16 = 104;
-const WIDE_PANE_MIN_AREA: u16 = 140;
+const SIDEBAR_VU_W: u16 = 6;
+const SIDEBAR_PAN_W: u16 = 5;
+const SIDEBAR_CORE_W: u16 = 13; // "Ch02 C-5  06 "
+const SIDEBAR_VOL_W: u16 = 4; // " 64 "
+const SIDEBAR_CHROME_W: u16 = 3; // "│ " + trailing margin
 
 const fn mix_channel(s: u8, a: u8, num: u16, den: u16) -> u8 {
     let v = s as i32 + ((a as i32 - s as i32) * num as i32) / den as i32;
@@ -78,6 +82,52 @@ pub(super) fn format_has_volume_column(format_short: &str) -> bool {
     )
 }
 
+/// Per-channel width bounds `(min, ideal, flex_max)` derived from active fields.
+const fn col_bounds(layout: TrackerLayout, has_volume: bool) -> (u16, u16, u16) {
+    match layout {
+        TrackerLayout::Compact => (9, 13, 19),
+        TrackerLayout::Standard => (13, 20, 26),
+        TrackerLayout::Detailed if has_volume => (17, 24, 30),
+        TrackerLayout::Detailed => (13, 20, 26),
+    }
+}
+
+/// Content-derived `(min_pane, max_pane)` width bounds for the `ACTIVE` sidebar.
+fn pane_bounds(max_asset_name: usize) -> (u16, u16) {
+    let extras_w = (SIDEBAR_VU_W + 2) + (SIDEBAR_PAN_W + 2);
+    if max_asset_name == 0 {
+        let base = SIDEBAR_CHROME_W + SIDEBAR_CORE_W + SIDEBAR_VOL_W;
+        (base, base + extras_w)
+    } else {
+        let name_min = u16::try_from(max_asset_name.clamp(6, 12)).unwrap_or(12);
+        let name_ideal = u16::try_from(max_asset_name.clamp(8, 22)).unwrap_or(22);
+        let min_pane = SIDEBAR_CHROME_W + SIDEBAR_CORE_W + 1 + name_min;
+        let max_pane = SIDEBAR_CHROME_W + SIDEBAR_CORE_W + 1 + name_ideal + extras_w;
+        (min_pane, max_pane)
+    }
+}
+
+/// Shared DRY predicate used by both `frame.rs` and `tracker.rs`.
+pub(super) fn sidebar_visible(
+    layout: TrackerLayout,
+    density: crate::persistence::UiDensity,
+    area_width: u16,
+    has_telemetry: bool,
+    total_ch: usize,
+    has_volume: bool,
+) -> bool {
+    if layout != TrackerLayout::Detailed
+        || density == crate::persistence::UiDensity::Compact
+        || !has_telemetry
+    {
+        return false;
+    }
+    let (min_col, _, _) = col_bounds(layout, has_volume);
+    let min_channels = u16::try_from(total_ch.clamp(1, 4)).unwrap_or(4);
+    let min_pane = SIDEBAR_CHROME_W + SIDEBAR_CORE_W + SIDEBAR_VOL_W;
+    area_width >= DEFAULT_ROW_LABEL + min_channels.saturating_mul(min_col) + min_pane
+}
+
 pub(super) fn channel_layout(
     width: u16,
     remaining: usize,
@@ -87,20 +137,10 @@ pub(super) fn channel_layout(
     let space = width.saturating_sub(DEFAULT_ROW_LABEL);
     let mut chosen = layout;
     loop {
-        let min = if !has_volume && chosen == TrackerLayout::Detailed {
-            TrackerLayout::Standard.min_width()
-        } else {
-            chosen.min_width()
-        };
-        let max_col: u16 = match chosen {
-            TrackerLayout::Compact => 13,
-            TrackerLayout::Standard => 20,
-            TrackerLayout::Detailed if has_volume => 24,
-            TrackerLayout::Detailed => 20,
-        };
+        let (min, ideal, _) = col_bounds(chosen, has_volume);
         let visible = remaining.min(usize::from((space / min).max(1)));
         if space >= min || chosen == TrackerLayout::Compact {
-            let cap = max_col.max(min.min(space));
+            let cap = ideal.max(min.min(space));
             let column_width = (space / u16::try_from(visible.max(1)).unwrap_or(1))
                 .max(min.min(space))
                 .min(cap);
@@ -208,6 +248,7 @@ pub(super) fn render(
     let global_w = global_lane_width(view, area.width);
     let row_w = row_label + global_w;
 
+    let has_volume = format_has_volume_column(ctx.extras.map_or("", |e| e.format_short));
     let has_pane_data = ctx.extras.is_some_and(|e| !e.channel_telemetry.is_empty());
     let max_asset_name = ctx.extras.map_or(0usize, |e| {
         let list = if !e.instrument_names.is_empty() {
@@ -220,48 +261,99 @@ pub(super) fn render(
             .max()
             .unwrap_or(0)
     });
-    let pane_w = if state.layout == TrackerLayout::Detailed
-        && ctx.flags.density != crate::persistence::UiDensity::Compact
-        && has_pane_data
-        && area.width >= PANE_MIN_AREA
-    {
-        if max_asset_name == 0 {
-            // Compact live-voice pane without an empty NAME column: "Ch02 C-5  06  64"
-            20
-        } else {
-            let cap = if area.width >= WIDE_PANE_MIN_AREA {
-                40u16
-            } else {
-                26u16
-            };
-            // 2 (border+pad) + 14 ("Ch02 F-6  03  ") + name width + 1 margin
-            let needed = 17u16.saturating_add(u16::try_from(max_asset_name.min(23)).unwrap_or(23));
-            needed.clamp(24, cap)
-        }
+    let show_pane = sidebar_visible(
+        state.layout,
+        ctx.flags.density,
+        area.width,
+        has_pane_data,
+        total_ch,
+        has_volume,
+    );
+    let (min_pane, max_pane) = if show_pane {
+        pane_bounds(max_asset_name)
     } else {
-        0
+        (0, 0)
     };
-    let has_volume = format_has_volume_column(ctx.extras.map_or("", |e| e.format_short));
     let remaining_ch = if state.channel_fold && total_ch > 8 {
         count
     } else {
         count.saturating_sub(state.first_channel)
     };
-    let (layout, max_visible, column_width) = channel_layout(
-        area.width.saturating_sub(pane_w + global_w),
+    let (layout, max_visible, _) = channel_layout(
+        area.width.saturating_sub(min_pane + global_w),
         remaining_ch,
         state.layout,
         has_volume,
     );
     let channels =
         select_visible_channels(state, view, ctx, count, total_ch, max_visible, selected);
-    let visible_channels = channels.len();
-    let grid_area = area;
-    let pane_x = row_w.saturating_add(
-        u16::try_from(visible_channels)
-            .unwrap_or(u16::MAX)
-            .saturating_mul(column_width),
-    );
+    let visible_channels = channels.len().max(1);
+    let vis_u16 = u16::try_from(visible_channels).unwrap_or(u16::MAX);
+    let (min_col, ideal_col, flex_max_col) = col_bounds(layout, has_volume);
+
+    // Combine flex column scaling, adaptive sidebar expansion, and Flex::Center via Ratatui Layout.
+    let grid_max = row_w.saturating_add(vis_u16.saturating_mul(flex_max_col));
+    let content_max = grid_max.saturating_add(max_pane);
+    let [canvas] = Layout::horizontal([Constraint::Max(content_max)])
+        .flex(Flex::Center)
+        .areas(area);
+
+    let pane_w = if show_pane {
+        let min_total = row_w
+            .saturating_add(vis_u16.saturating_mul(min_col))
+            .saturating_add(min_pane);
+        let spare = canvas.width.saturating_sub(min_total);
+        // Bring channels to comfortable `ideal_col` first, then grow sidebar and channels together.
+        let ideal_need = vis_u16.saturating_mul(ideal_col.saturating_sub(min_col));
+        let post_ideal = spare.saturating_sub(ideal_need);
+        let pane_grow = max_pane.saturating_sub(min_pane);
+        let grid_extra_grow = vis_u16.saturating_mul(flex_max_col.saturating_sub(ideal_col));
+        let total_extra_grow = pane_grow.saturating_add(grid_extra_grow);
+        let pane_add = if total_extra_grow == 0 {
+            0
+        } else {
+            ((u32::from(post_ideal) * u32::from(pane_grow)) / u32::from(total_extra_grow)) as u16
+        };
+        min_pane.saturating_add(pane_add).min(max_pane)
+    } else {
+        0
+    };
+
+    let mut constraints = Vec::with_capacity(visible_channels + 3);
+    constraints.push(Constraint::Length(row_label));
+    if global_w > 0 {
+        constraints.push(Constraint::Length(global_w));
+    }
+    for _ in 0..channels.len() {
+        constraints.push(Constraint::Fill(1));
+    }
+    if pane_w > 0 {
+        constraints.push(Constraint::Length(pane_w));
+    }
+    let slots = Layout::horizontal(constraints).split(canvas);
+    let ch_slot_start = 1 + usize::from(global_w > 0);
+    let channel_cols: Vec<(u16, u16)> = (0..channels.len())
+        .map(|i| {
+            let r = slots[ch_slot_start + i];
+            (r.x.saturating_sub(canvas.x), r.width)
+        })
+        .collect();
+    let min_ch_w = channel_cols
+        .iter()
+        .map(|&(_, w)| w)
+        .min()
+        .unwrap_or(min_col);
+    let pane_x = if pane_w > 0 {
+        slots[ch_slot_start + channels.len()]
+            .x
+            .saturating_sub(canvas.x)
+    } else {
+        channel_cols
+            .last()
+            .map_or(row_w, |&(x, w)| x.saturating_add(w))
+    };
+    let fields = field_offsets(layout, min_ch_w, has_volume);
+    let grid_area = canvas;
 
     let scopes = ctx.extras.map_or(&[][..], |e| e.channel_scopes);
     let scope_top_y = y_cursor;
@@ -279,14 +371,9 @@ pub(super) fn render(
             &mut y_cursor,
             ScopeStripParams {
                 area: grid_area,
-                strip_w: if pane_w > 0 {
-                    pane_x.min(grid_area.width)
-                } else {
-                    grid_area.width
-                },
+                strip_w: pane_x.min(grid_area.width),
                 channels: &channels,
-                column_width,
-                row_w,
+                channel_cols: &channel_cols,
                 scopes,
             },
         );
@@ -310,7 +397,7 @@ pub(super) fn render(
     };
 
     state.total_channels_hint.set(total_ch);
-    state.visible_channels_hint.set(visible_channels.max(1));
+    state.visible_channels_hint.set(visible_channels);
     if total_ch > 0 && state.selected_channel >= total_ch {
         state.selected_channel = total_ch - 1;
     }
@@ -327,12 +414,12 @@ pub(super) fn render(
         row_label,
         selected,
         channels,
-        column_width,
+        channel_cols,
+        fields,
         row_w,
         global_w,
         pane_x,
         total_ch,
-        layout,
         table,
     };
     render_channel_headers(frame, grid_area, state, ctx, &grid);
@@ -369,14 +456,29 @@ struct GridLayout {
     row_label: u16,
     selected: usize,
     channels: Vec<usize>,
-    column_width: u16,
+    /// Per-visible-channel `(x, width)` relative to the centered canvas `Rect`.
+    channel_cols: Vec<(u16, u16)>,
+    /// Precomputed sub-column `(field_idx, offset)` table shared by headers and rows.
+    fields: ([(usize, u16); 4], usize),
     /// Column where channel data starts (past the row marker and global lane).
     row_w: u16,
     global_w: u16,
     pane_x: u16,
     total_ch: usize,
-    layout: TrackerLayout,
     table: bool,
+}
+
+impl GridLayout {
+    fn is_col_sep(&self, x: u16) -> bool {
+        x == self.row_label - 1
+            || (self.global_w > 0 && x == self.row_w - 1)
+            || (self.has_pane && x == self.pane_x)
+            || self
+                .channel_cols
+                .iter()
+                .take(self.channel_cols.len().saturating_sub(1))
+                .any(|&(cx, cw)| cx + cw - 1 == x)
+    }
 }
 
 fn select_visible_channels(
@@ -551,14 +653,19 @@ fn render_orders_strip(
     }
 
     let mut last_shown = first;
+    let mut order_cursor = 0usize;
+    let mut label = String::with_capacity(16);
     for index in first..view.order_count {
         if x + 8 > loop_max_x {
             break;
         }
+        while order_cursor < view.orders.len() && view.orders[order_cursor].index < index {
+            order_cursor += 1;
+        }
         let reference = view
             .orders
-            .iter()
-            .find(|order| order.index == index)
+            .get(order_cursor)
+            .filter(|order| order.index == index)
             .and_then(|order| order.pattern)
             .or_else(|| {
                 ctx.audible
@@ -575,15 +682,26 @@ fn render_orders_strip(
         } else {
             ' '
         };
-        let pat = reference.map_or_else(|| "--".to_owned(), |id| format!("{id:02}"));
-        let (label, color) = if playing {
-            let glyph = if ascii { "*" } else { "▶" };
-            (format!("{glyph}{index:02}:{pat}{pin}"), PLAYING)
+        let (open, close, color) = if playing {
+            (if ascii { '*' } else { '▶' }, None, PLAYING)
         } else if browsed {
-            (format!("[{index:02}:{pat}]{pin}"), FOCUS)
+            ('[', Some(']'), FOCUS)
         } else {
-            (format!(" {index:02}:{pat}{pin}"), MUTED)
+            (' ', None, MUTED)
         };
+        label.clear();
+        label.push(open);
+        let _ = write!(label, "{index:02}:");
+        match reference {
+            Some(id) => {
+                let _ = write!(label, "{id:02}");
+            }
+            None => label.push_str("--"),
+        }
+        if let Some(c) = close {
+            label.push(c);
+        }
+        label.push(pin);
         line(frame, area, x, *y_cursor, &label, color, ascii);
         state
             .last_order_hits
@@ -669,8 +787,9 @@ fn render_channel_headers(
             );
         }
     }
+    let mut ch_title = String::with_capacity(16);
     for (col_idx, &channel) in grid.channels.iter().enumerate() {
-        let x = grid.row_w + (col_idx as u16) * grid.column_width;
+        let (x, ch_w) = grid.channel_cols[col_idx];
         let muted = is_ch_muted(ctx, channel);
         let soloed = is_ch_soloed(ctx, channel);
         let selected_ch = channel == state.selected_channel;
@@ -683,18 +802,13 @@ fn render_channel_headers(
         } else {
             " "
         };
-        let (ch_title, vu_off, vu_max) = if area.width >= 70 && grid.column_width >= 19 {
-            (
-                format!("{lead}Channel {:02} ", channel + 1),
-                12u16,
-                grid.column_width.saturating_sub(13).min(6),
-            )
+        ch_title.clear();
+        let (vu_off, vu_max) = if area.width >= 70 && ch_w >= 19 {
+            let _ = write!(ch_title, "{lead}Channel {:02} ", channel + 1);
+            (12u16, ch_w.saturating_sub(14).min(12))
         } else {
-            (
-                format!("{lead}Ch{:02} ", channel + 1),
-                6u16,
-                grid.column_width.saturating_sub(7).min(6),
-            )
+            let _ = write!(ch_title, "{lead}Ch{:02} ", channel + 1);
+            (6u16, ch_w.saturating_sub(8).min(10))
         };
         let hit = state.channel_hit.get(channel).copied().unwrap_or(0.0);
         let title_color = if soloed {
@@ -713,7 +827,7 @@ fn render_channel_headers(
             Rect::new(
                 area.x + x,
                 area.y + grid.y_cursor,
-                grid.column_width.saturating_sub(1),
+                ch_w.saturating_sub(1),
                 1,
             ),
             channel,
@@ -728,18 +842,13 @@ fn render_channel_headers(
         }
 
         if grid.table {
-            let fmt = ctx.extras.map_or("", |e| e.format_short);
-            let (offsets, count) = field_offsets(
-                grid.layout,
-                grid.column_width,
-                format_has_volume_column(fmt),
-            );
+            let (offsets, count) = grid.fields;
             for i in 0..count {
                 let (field, off) = offsets[i];
                 let end = if i + 1 < count {
                     offsets[i + 1].1
                 } else {
-                    grid.column_width.saturating_sub(1)
+                    ch_w.saturating_sub(1)
                 };
                 let slot = end.saturating_sub(off);
                 line(
@@ -753,11 +862,11 @@ fn render_channel_headers(
                 );
             }
         }
-        if col_idx + 1 < grid.channels.len() && x + grid.column_width - 1 < area.width {
+        if col_idx + 1 < grid.channels.len() && x + ch_w - 1 < area.width {
             line(
                 frame,
                 area,
-                x + grid.column_width - 1,
+                x + ch_w - 1,
                 grid.y_cursor,
                 v_rule(ascii),
                 DIVIDER,
@@ -767,7 +876,7 @@ fn render_channel_headers(
                 line(
                     frame,
                     area,
-                    x + grid.column_width - 1,
+                    x + ch_w - 1,
                     grid.y_cursor + 1,
                     v_rule(ascii),
                     DIVIDER,
@@ -810,18 +919,12 @@ fn render_channel_headers(
             grid.pane_x.min(area.width)
         };
         for x in 0..sep_end {
-            let is_col_sep = x == grid.row_label - 1
-                || (grid.global_w > 0 && x == grid.row_w - 1)
-                || (grid.has_pane && x == grid.pane_x)
-                || ((x >= grid.row_w)
-                    && (0..grid.channels.len().saturating_sub(1))
-                        .any(|i| grid.row_w + (i as u16 + 1) * grid.column_width - 1 == x));
             line(
                 frame,
                 area,
                 x,
                 sep_y,
-                if is_col_sep { cross } else { h_rule },
+                if grid.is_col_sep(x) { cross } else { h_rule },
                 DIVIDER,
                 ascii,
             );
@@ -937,6 +1040,8 @@ fn render_rows(
         .filter(|c| c.order == grid.selected)
         .map(|c| c.row);
     let row_highlight_w = grid.pane_x.min(area.width);
+    let mut marker = String::with_capacity(12);
+    let mut row_cursor = 0usize;
 
     for y in 0..grid.body_height {
         let row_index = first_row + y;
@@ -992,11 +1097,12 @@ fn render_rows(
         } else {
             ' '
         };
-        let marker = if three_digit {
-            format!("{lead}{row_index:03}{tail}")
+        marker.clear();
+        if three_digit {
+            let _ = write!(marker, "{lead}{row_index:03}{tail}");
         } else {
-            format!("{lead}{row_index:02}{tail}")
-        };
+            let _ = write!(marker, "{lead}{row_index:02}{tail}");
+        }
         let row_color = if playing {
             if state.beat_pulse > 0.01 && !ascii {
                 super::super::animations::lerp_color(PLAYING, TEXT, state.beat_pulse * 0.55)
@@ -1019,7 +1125,7 @@ fn render_rows(
                 .fg(super::ink(WARNING, ascii))
                 .add_modifier(Modifier::BOLD);
             frame.render_widget(
-                ratatui::widgets::Paragraph::new(marker).style(marker_style),
+                ratatui::widgets::Paragraph::new(marker.as_str()).style(marker_style),
                 Rect {
                     x: area.x,
                     y: area.y + row_y,
@@ -1041,10 +1147,16 @@ fn render_rows(
                 ascii,
             );
         }
+        while row_cursor < view.rows.len()
+            && (view.rows[row_cursor].order != grid.selected
+                || view.rows[row_cursor].row < row_index)
+        {
+            row_cursor += 1;
+        }
         let row = view
             .rows
-            .iter()
-            .find(|row| row.order == grid.selected && row.row == row_index);
+            .get(row_cursor)
+            .filter(|r| r.order == grid.selected && r.row == row_index);
         if grid.global_w > 0 {
             let lane = row.map(|r| r.globals.as_str()).unwrap_or("");
             let color = if playing {
@@ -1066,7 +1178,7 @@ fn render_rows(
             }
         }
         for (col_idx, &channel) in grid.channels.iter().enumerate() {
-            let x = grid.row_w + (col_idx as u16) * grid.column_width;
+            let (x, ch_w) = grid.channel_cols[col_idx];
             if let Some(cell) = row.and_then(|r| {
                 channel
                     .checked_sub(view.request.first_channel)
@@ -1083,18 +1195,17 @@ fn render_rows(
                     frame,
                     area,
                     (x, row_y),
-                    grid.layout,
-                    grid.column_width,
+                    grid.fields,
                     cell,
                     fmt,
                     (playing, muted, ascii, hit),
                 );
             }
-            if col_idx + 1 < grid.channels.len() && x + grid.column_width - 1 < area.width {
+            if col_idx + 1 < grid.channels.len() && x + ch_w - 1 < area.width {
                 line(
                     frame,
                     area,
-                    x + grid.column_width - 1,
+                    x + ch_w - 1,
                     row_y,
                     v_rule(ascii),
                     DIVIDER,
@@ -1110,14 +1221,11 @@ fn render_syntax_cell(
     frame: &mut Frame<'_>,
     area: Rect,
     (x, y): (u16, u16),
-    layout: TrackerLayout,
-    column_width: u16,
+    (offsets, count): ([(usize, u16); 4], usize),
     cell: &str,
     format_short: &str,
     (playing, muted, ascii, hit): (bool, bool, bool, f32),
 ) {
-    let (offsets, count) =
-        field_offsets(layout, column_width, format_has_volume_column(format_short));
     for (idx, field) in cell.split_whitespace().take(4).enumerate() {
         let is_empty = field.chars().all(|c| c == '.');
         let Some(off) = offsets
@@ -1234,6 +1342,7 @@ fn render_minimap_bar(
     } else {
         ['·', '▃', '▆', '█']
     };
+    let mut slot = String::with_capacity(8);
     for ch in 0..total_ch.min(64) {
         if x + 4 > area.width {
             break;
@@ -1254,7 +1363,8 @@ fn render_minimap_bar(
             let idx = (usize::from(vu) * 3 / 255).min(3);
             bars[idx]
         };
-        let slot = format!("{:02}{glyph} ", ch + 1);
+        slot.clear();
+        let _ = write!(slot, "{:02}{glyph} ", ch + 1);
         let color = if ch == state.selected_channel {
             FOCUS
         } else if muted {
@@ -1297,40 +1407,42 @@ fn render_decoder_bar(
                 .and_then(|idx| r.cells.get(idx))
         });
 
-    let mut desc = if grid.row_count > 100 {
-        format!("Ch{:02} Row {selected_row:03}", ch + 1)
+    let mut desc = String::with_capacity(64);
+    if grid.row_count > 100 {
+        let _ = write!(desc, "Ch{:02} Row {selected_row:03}", ch + 1);
     } else {
-        format!("Ch{:02} Row {selected_row:02}", ch + 1)
-    };
+        let _ = write!(desc, "Ch{:02} Row {selected_row:02}", ch + 1);
+    }
     let sep = if ascii { " | " } else { " · " };
     if let Some(tel) = ctx.extras.and_then(|e| e.channel_telemetry.get(ch))
         && tel.active
     {
         if grid.has_pane {
-            desc.push_str(&format!("{sep}Vol {:02} Pan {:03}", tel.volume, tel.pan));
+            let _ = write!(desc, "{sep}Vol {:02} Pan {:03}", tel.volume, tel.pan);
         } else {
             let id = tel.sample.unwrap_or(0);
             if id > 0 {
-                desc.push_str(&format!(
+                let _ = write!(
+                    desc,
                     "{sep}S{id:02} Vol {:02} Pan {:03}",
                     tel.volume, tel.pan
-                ));
+                );
             } else {
-                desc.push_str(&format!("{sep}Vol {:02} Pan {:03}", tel.volume, tel.pan));
+                let _ = write!(desc, "{sep}Vol {:02} Pan {:03}", tel.volume, tel.pan);
             }
         }
     }
     let mut desc_color = MUTED;
     if let Some(c) = cell {
-        let parts: Vec<&str> = c.split_whitespace().collect();
-        if let Some(vol) = parts
-            .get(2)
-            .and_then(|v| modtrak_audio_core::effects::decode_volume_col(v))
+        let mut parts = c.split_whitespace();
+        let (_, _, vol_field, fx_field) = (parts.next(), parts.next(), parts.next(), parts.next());
+        if let Some(v) = vol_field
+            && let Some(vol) = modtrak_audio_core::effects::decode_volume_col(v)
         {
-            desc.push_str(&format!("{sep}{} {vol}", parts[2]));
+            let _ = write!(desc, "{sep}{v} {vol}");
             desc_color = PLAYING;
         }
-        if let Some(fx) = parts.get(3) {
+        if let Some(fx) = fx_field {
             let (fx_name, cat) = modtrak_audio_core::effects::decode_effect(fmt, fx);
             if cat != modtrak_audio_core::effects::EffectCategory::None {
                 desc_color = match cat {
@@ -1341,7 +1453,7 @@ fn render_decoder_bar(
                     modtrak_audio_core::effects::EffectCategory::None => MUTED,
                     _ => INFO,
                 };
-                desc.push_str(&format!("{sep}{fx} {fx_name}"));
+                let _ = write!(desc, "{sep}{fx} {fx_name}");
             }
         }
     }
@@ -1354,8 +1466,7 @@ struct ScopeStripParams<'a> {
     area: Rect,
     strip_w: u16,
     channels: &'a [usize],
-    column_width: u16,
-    row_w: u16,
+    channel_cols: &'a [(u16, u16)],
     scopes: &'a [[f32; CHANNEL_SCOPE_SAMPLES]],
 }
 
@@ -1370,8 +1481,7 @@ fn render_channel_scope_strip(
         area,
         strip_w,
         channels,
-        column_width,
-        row_w,
+        channel_cols,
         scopes,
     } = params;
     let ascii = ctx.flags.ascii;
@@ -1393,10 +1503,8 @@ fn render_channel_scope_strip(
     }
 
     for (col_idx, &channel) in channels.iter().enumerate() {
-        let x = row_w + (col_idx as u16) * column_width;
-        let scope_w = column_width
-            .saturating_sub(2)
-            .min(area.width.saturating_sub(x));
+        let (x, ch_w) = channel_cols[col_idx];
+        let scope_w = ch_w.saturating_sub(2).min(area.width.saturating_sub(x));
         if scope_w >= 4 {
             let muted = is_ch_muted(ctx, channel);
             let selected = channel == state.selected_channel;
@@ -1432,21 +1540,13 @@ fn render_channel_scope_strip(
                 }
             }
         }
-        if col_idx + 1 < channels.len() && x + column_width - 1 < area.width {
+        if col_idx + 1 < channels.len() && x + ch_w - 1 < area.width {
             let sep = if ascii { "|" } else { "│" };
+            line(frame, area, x + ch_w - 1, *y_cursor, sep, DIVIDER, ascii);
             line(
                 frame,
                 area,
-                x + column_width - 1,
-                *y_cursor,
-                sep,
-                DIVIDER,
-                ascii,
-            );
-            line(
-                frame,
-                area,
-                x + column_width - 1,
+                x + ch_w - 1,
                 *y_cursor + 1,
                 sep,
                 DIVIDER,
@@ -1508,8 +1608,10 @@ fn render_channel_scope_strip(
                     );
                 }
                 cache.0 = content_hash;
+                cache.1.commit_shared()
+            } else {
+                cache.1.share_unchanged()
             }
-            cache.1.data.clone()
         });
 
         target.frame_gfx.push(GraphicPlacement {
@@ -1531,18 +1633,30 @@ fn render_channel_scope_strip(
     *y_cursor += 1;
 }
 
-fn format_tracker_pitch(pitch: u8) -> String {
+fn write_tracker_pitch(out: &mut String, pitch: u8) {
     let name = super::PITCHES[usize::from(pitch % 12)];
     let oct = pitch / 12;
     if name.len() == 1 {
-        format!("{name}-{oct}")
+        let _ = write!(out, "{name}-{oct}");
     } else {
-        format!("{name}{oct}")
+        let _ = write!(out, "{name}{oct}");
     }
 }
 
-/// Live per-channel voice pane (`Detailed` layout). Shows active voices only;
-/// the full sample/instrument catalog lives in the dedicated sub-tabs.
+fn render_pan_bar(frame: &mut Frame<'_>, area: Rect, x: u16, y: u16, pan: u8, ascii: bool) {
+    let pos = ((usize::from(pan) * 4 + 127) / 255).min(4);
+    for i in 0..usize::from(SIDEBAR_PAN_W) {
+        let (sym, color) = if i == pos {
+            (if ascii { "*" } else { "●" }, FOCUS)
+        } else {
+            (if ascii { "-" } else { "─" }, EMPTY_CELL)
+        };
+        line(frame, area, x + i as u16, y, sym, color, ascii);
+    }
+}
+
+/// Live per-channel voice pane (`Detailed` layout). Dynamically unlocks live VU
+/// and stereo PAN columns when width permits while keeping headers and rows aligned.
 fn render_trigger_pane(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -1569,38 +1683,70 @@ fn render_trigger_pane(
     };
     let active_count = extras.channel_telemetry.iter().filter(|t| t.active).count();
     let header_title = format!("ACTIVE ({active_count}/{})", grid.total_ch);
-    let asset_col = if !extras.instrument_names.is_empty() {
-        "INS"
+
+    // Single column plan shared by header and rows.
+    let base_after_core = if grid.pane_has_names {
+        SIDEBAR_CORE_W + 1
     } else {
-        "SMP"
+        SIDEBAR_CORE_W + SIDEBAR_VOL_W + 1
     };
-    let sub_header = if grid.pane_has_names {
-        format!("CH   NOTE {asset_col} NAME")
+    let min_name_reserve: u16 = if grid.pane_has_names { 8 } else { 0 };
+    let vu_off =
+        (width >= base_after_core + SIDEBAR_VU_W + min_name_reserve).then_some(base_after_core);
+    let after_vu = vu_off.map_or(base_after_core, |o| o + SIDEBAR_VU_W + 2);
+    let pan_off = (vu_off.is_some() && width >= after_vu + SIDEBAR_PAN_W + min_name_reserve)
+        .then_some(after_vu);
+    let name_off = if grid.pane_has_names {
+        Some(pan_off.map_or(after_vu, |o| o + SIDEBAR_PAN_W + 2))
     } else {
-        format!("CH   NOTE {asset_col} VOL")
+        None
     };
-    if extended {
-        line(frame, area, x, grid.pane_top_y, &header_title, TEXT, ascii);
-        line(
-            frame,
-            area,
-            x,
-            grid.pane_top_y + 1,
-            &crate::ui::text::clip_ellipsis(&sub_header, usize::from(width), ascii),
-            MUTED,
-            ascii,
-        );
+
+    let sub_y = if extended {
+        Some(grid.pane_top_y + 1)
     } else if grid.table {
-        line(frame, area, x, grid.y_cursor, &header_title, TEXT, ascii);
+        Some(grid.y_cursor + 1)
+    } else {
+        None
+    };
+    let hdr_y = if extended {
+        Some(grid.pane_top_y)
+    } else if grid.table {
+        Some(grid.y_cursor)
+    } else {
+        None
+    };
+    if let Some(hy) = hdr_y {
+        line(frame, area, x, hy, &header_title, TEXT, ascii);
+    }
+    if let Some(sy) = sub_y {
+        let base_hdr = match (grid.pane_has_names, !extras.instrument_names.is_empty()) {
+            (true, true) => "CH   NOTE INS",
+            (true, false) => "CH   NOTE SMP",
+            (false, true) => "CH   NOTE INS VOL",
+            (false, false) => "CH   NOTE SMP VOL",
+        };
         line(
             frame,
             area,
             x,
-            grid.y_cursor + 1,
-            &crate::ui::text::clip_ellipsis(&sub_header, usize::from(width), ascii),
+            sy,
+            &crate::ui::text::clip_ellipsis(base_hdr, usize::from(width), ascii),
             MUTED,
             ascii,
         );
+        if let Some(vo) = vu_off {
+            line(frame, area, x + vo, sy, "VU", MUTED, ascii);
+        }
+        if let Some(po) = pan_off {
+            line(frame, area, x + po, sy, "PAN", MUTED, ascii);
+        }
+        if let Some(no) = name_off {
+            let rem = usize::from(width.saturating_sub(no));
+            if rem >= 4 {
+                line(frame, area, x + no, sy, "NAME", MUTED, ascii);
+            }
+        }
     }
 
     let pane_body_top = if extended {
@@ -1609,8 +1755,10 @@ fn render_trigger_pane(
         grid.body_top
     };
     let bottom_y = grid.body_top + grid.body_height as u16;
+    let chan_vu = extras.channel_vu;
     let mut y = pane_body_top;
     let mut shown = 0usize;
+    let mut base_row = String::with_capacity(32);
     for (channel, tel) in extras.channel_telemetry.iter().enumerate() {
         if !tel.active {
             continue;
@@ -1625,36 +1773,21 @@ fn render_trigger_pane(
         };
         let muted = is_ch_muted(ctx, channel);
         let selected = channel == state.selected_channel;
-        let note = tel
-            .note
-            .map_or_else(|| "---".to_owned(), format_tracker_pitch);
-        let id_str = if id == 0 {
-            "--".to_owned()
+        base_row.clear();
+        let _ = write!(base_row, "Ch{:02} ", channel + 1);
+        match tel.note {
+            Some(pitch) => write_tracker_pitch(&mut base_row, pitch),
+            None => base_row.push_str("---"),
+        }
+        base_row.push_str("  ");
+        if id == 0 {
+            base_row.push_str("--");
         } else {
-            format!("{id:02}")
-        };
-        let entry = if grid.pane_has_names {
-            let name = id
-                .checked_sub(1)
-                .and_then(|idx| {
-                    extras
-                        .instrument_names
-                        .get(usize::from(idx))
-                        .filter(|s| !s.trim().is_empty())
-                        .or_else(|| {
-                            extras
-                                .sample_names
-                                .get(usize::from(idx))
-                                .filter(|s| !s.trim().is_empty())
-                        })
-                })
-                .map_or("", String::as_str);
-            format!("Ch{:02} {note}  {id_str}  {name}", channel + 1)
-        } else {
-            format!("Ch{:02} {note}  {id_str}  {:02}", channel + 1, tel.volume)
-        };
-        let entry = crate::ui::text::safe_text(&entry);
-        let entry = crate::ui::text::clip_ellipsis(&entry, usize::from(width), ascii);
+            let _ = write!(base_row, "{id:02}");
+        }
+        if !grid.pane_has_names {
+            let _ = write!(base_row, "  {:02}", tel.volume);
+        }
         let color = if muted {
             MUTED
         } else if selected {
@@ -1662,7 +1795,51 @@ fn render_trigger_pane(
         } else {
             TEXT
         };
-        line(frame, area, x, y, &entry, color, ascii);
+        line(
+            frame,
+            area,
+            x,
+            y,
+            &crate::ui::text::clip_ellipsis(&base_row, usize::from(width), ascii),
+            color,
+            ascii,
+        );
+        if let Some(vo) = vu_off {
+            let vu = if muted {
+                0
+            } else {
+                state.vu_level(channel, chan_vu)
+            };
+            render_est_vu(frame, area, x + vo, y, SIDEBAR_VU_W, vu, ascii);
+        }
+        if let Some(po) = pan_off {
+            render_pan_bar(frame, area, x + po, y, tel.pan, ascii);
+        }
+        if let Some(no) = name_off {
+            let rem = usize::from(width.saturating_sub(no));
+            if rem > 0 {
+                let name = id
+                    .checked_sub(1)
+                    .and_then(|idx| {
+                        extras
+                            .instrument_names
+                            .get(usize::from(idx))
+                            .filter(|s| !s.trim().is_empty())
+                            .or_else(|| {
+                                extras
+                                    .sample_names
+                                    .get(usize::from(idx))
+                                    .filter(|s| !s.trim().is_empty())
+                            })
+                    })
+                    .map_or("", String::as_str);
+                if !name.is_empty() {
+                    let safe = crate::ui::text::safe_text(name);
+                    let clipped = crate::ui::text::clip_ellipsis(&safe, rem, ascii);
+                    line(frame, area, x + no, y, &clipped, color, ascii);
+                }
+            }
+        }
         y += 1;
         shown += 1;
     }

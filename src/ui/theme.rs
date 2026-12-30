@@ -6,6 +6,7 @@ use ratatui::{
     style::{Color, Modifier},
 };
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::sync::{LazyLock, RwLock};
 
 pub(in crate::ui) const SURFACE: Color = Color::Rgb(21, 25, 28);
@@ -447,72 +448,86 @@ fn apply_fused_post_pass(
     depth: ColorDepth,
     safe_glyphs: bool,
 ) {
-    let mut cache = [(Color::Reset, Color::Reset); 256];
-    let mut last_fg = (Color::Reset, Color::Reset);
-    let mut last_bg = (Color::Reset, Color::Reset);
-    let mut last_ul = (Color::Reset, Color::Reset);
-    for cell in &mut buf.content {
-        if let Some(pal) = palette {
-            if matches!(cell.fg, Color::Rgb(..)) {
-                cell.fg = if cell.fg == last_fg.0 {
-                    last_fg.1
-                } else {
-                    let out = themed_cached(cell.fg, pal, &mut cache);
-                    last_fg = (cell.fg, out);
-                    out
-                };
-            }
-            if matches!(cell.bg, Color::Rgb(..)) {
-                cell.bg = if cell.bg == last_bg.0 {
-                    last_bg.1
-                } else {
-                    let out = themed_cached(cell.bg, pal, &mut cache);
-                    last_bg = (cell.bg, out);
-                    out
-                };
-            }
-            if matches!(cell.underline_color, Color::Rgb(..)) {
-                cell.underline_color = if cell.underline_color == last_ul.0 {
-                    last_ul.1
-                } else {
-                    let out = themed_cached(cell.underline_color, pal, &mut cache);
-                    last_ul = (cell.underline_color, out);
-                    out
-                };
-            }
-        }
-        if let Some((focus, blended)) = border_emphasis
-            && cell.fg == focus
-            && cell.modifier.contains(Modifier::BOLD)
-            && matches!(
-                cell.symbol(),
-                "┌" | "┐"
-                    | "└"
-                    | "┘"
-                    | "╭"
-                    | "╮"
-                    | "╰"
-                    | "╯"
-                    | "│"
-                    | "─"
-                    | "├"
-                    | "┤"
-                    | "┬"
-                    | "┴"
-                    | "┼"
-            )
-        {
-            cell.set_fg(blended);
-        }
-        if depth != ColorDepth::TrueColor {
-            cell.fg = depth.map(cell.fg);
-            cell.bg = depth.map(cell.bg);
-            cell.underline_color = depth.map(cell.underline_color);
-        }
-        if safe_glyphs && let Some(replacement) = safe_glyph_for(cell.symbol()) {
-            cell.set_symbol(replacement);
-        }
+    type ThemeCacheState = ([Color; 12], [(Color, Color); 256]);
+    thread_local! {
+        static THEME_CACHE: RefCell<ThemeCacheState> =
+            const { RefCell::new((CLASSIC, [(Color::Reset, Color::Reset); 256])) };
     }
+    THEME_CACHE.with(|cell| {
+        let mut cache_guard = cell.borrow_mut();
+        if let Some(pal) = palette
+            && cache_guard.0 != *pal
+        {
+            cache_guard.0 = *pal;
+            cache_guard.1 = [(Color::Reset, Color::Reset); 256];
+        }
+        let cache = &mut cache_guard.1;
+        let mut last_fg = (Color::Reset, Color::Reset);
+        let mut last_bg = (Color::Reset, Color::Reset);
+        let mut last_ul = (Color::Reset, Color::Reset);
+        for cell in &mut buf.content {
+            if let Some(pal) = palette {
+                if matches!(cell.fg, Color::Rgb(..)) {
+                    cell.fg = if cell.fg == last_fg.0 {
+                        last_fg.1
+                    } else {
+                        let out = themed_cached(cell.fg, pal, cache);
+                        last_fg = (cell.fg, out);
+                        out
+                    };
+                }
+                if matches!(cell.bg, Color::Rgb(..)) {
+                    cell.bg = if cell.bg == last_bg.0 {
+                        last_bg.1
+                    } else {
+                        let out = themed_cached(cell.bg, pal, cache);
+                        last_bg = (cell.bg, out);
+                        out
+                    };
+                }
+                if matches!(cell.underline_color, Color::Rgb(..)) {
+                    cell.underline_color = if cell.underline_color == last_ul.0 {
+                        last_ul.1
+                    } else {
+                        let out = themed_cached(cell.underline_color, pal, cache);
+                        last_ul = (cell.underline_color, out);
+                        out
+                    };
+                }
+            }
+            if let Some((focus, blended)) = border_emphasis
+                && cell.fg == focus
+                && cell.modifier.contains(Modifier::BOLD)
+                && matches!(
+                    cell.symbol(),
+                    "┌" | "┐"
+                        | "└"
+                        | "┘"
+                        | "╭"
+                        | "╮"
+                        | "╰"
+                        | "╯"
+                        | "│"
+                        | "─"
+                        | "├"
+                        | "┤"
+                        | "┬"
+                        | "┴"
+                        | "┼"
+                )
+            {
+                cell.set_fg(blended);
+            }
+            if depth != ColorDepth::TrueColor {
+                cell.fg = depth.map(cell.fg);
+                cell.bg = depth.map(cell.bg);
+                cell.underline_color = depth.map(cell.underline_color);
+            }
+            if safe_glyphs && let Some(replacement) = safe_glyph_for(cell.symbol()) {
+                cell.set_symbol(replacement);
+            }
+        }
+    });
 }
 
 pub(in crate::ui) fn apply_post_passes(
