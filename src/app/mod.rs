@@ -1249,7 +1249,7 @@ impl App {
                 if self.kitty_support.is_kitty() {
                     self.kitty_support
                 } else {
-                    crate::ui::KittySupport::Direct
+                    crate::ui::KittySupport::DirectCompressed
                 }
             }
             crate::persistence::GraphicsProtocol::Sixel => crate::ui::KittySupport::Sixel,

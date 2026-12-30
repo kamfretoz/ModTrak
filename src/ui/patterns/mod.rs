@@ -494,10 +494,17 @@ impl TimelineState {
         channel_count: usize,
     ) -> TrackerRequest {
         let order = order.min(order_count.saturating_sub(1));
-        let order_start = order.saturating_sub(2);
+        let order_slots = usize::from(area.width.saturating_sub(36) / 8).max(1);
+        let order_start = if order_count <= order_slots {
+            0
+        } else {
+            order
+                .saturating_sub(order_slots / 3)
+                .min(order_count.saturating_sub(order_slots))
+        };
         let tall = area.height >= 22 && area.width >= 72;
         let overhead = if tall {
-            11
+            9
         } else if area.width >= 20 && area.height >= 10 {
             7
         } else if area.width >= 20 && area.height >= 4 {
@@ -531,9 +538,7 @@ impl TimelineState {
         TrackerRequest {
             order,
             order_start,
-            order_len: order_count
-                .saturating_sub(order_start)
-                .min(usize::from(area.width / 8)),
+            order_len: order_count.saturating_sub(order_start).min(order_slots),
             first_row,
             rows,
             first_channel,

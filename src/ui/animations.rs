@@ -1027,11 +1027,21 @@ pub fn render_subcell_bar(
     }
     let level = level.clamp(0.0, 1.0);
     let total_eighths = (level * f32::from(width) * 8.0).round() as u16;
-    let peak_col = peak.filter(|&p| p > 0.01).map(|p| {
-        ((p.clamp(0.0, 1.0) * f32::from(width.saturating_sub(1))).round() as u16)
-            .min(width.saturating_sub(1))
-    });
+    let peak_col = (total_eighths > 0)
+        .then_some(peak)
+        .flatten()
+        .filter(|&p| p > 0.01)
+        .map(|p| {
+            ((p.clamp(0.0, 1.0) * f32::from(width.saturating_sub(1))).round() as u16)
+                .min(width.saturating_sub(1))
+        });
 
+    let track_color = if ascii {
+        Color::Reset
+    } else {
+        // 55% along SURFACE -> DIVIDER so themed_scalar preserves the DIVIDER axis.
+        Color::Rgb(66, 75, 79)
+    };
     let mut sym_buf = [0u8; 4];
     for col in 0..width {
         let cell_x = x.saturating_add(col);
@@ -1039,11 +1049,15 @@ pub fn render_subcell_bar(
             break;
         };
         let ratio = f32::from(col + 1) / f32::from(width);
-        let base_color = meter_gradient_color(ratio);
+        let base_color = if ascii {
+            Color::Reset
+        } else {
+            meter_gradient_color(ratio)
+        };
         let eighths = total_eighths.saturating_sub(col * 8).min(8);
         if peak_col == Some(col) && eighths < 8 {
             cell.set_symbol(if ascii { "|" } else { "▏" });
-            cell.set_fg(TEXT);
+            cell.set_fg(if ascii { Color::Reset } else { TEXT });
         } else if eighths > 0 {
             let ch = if ascii {
                 if eighths >= 4 { '=' } else { '-' }
@@ -1052,6 +1066,9 @@ pub fn render_subcell_bar(
             };
             cell.set_symbol(ch.encode_utf8(&mut sym_buf));
             cell.set_fg(base_color);
+        } else {
+            cell.set_symbol(if ascii { "." } else { "·" });
+            cell.set_fg(track_color);
         }
     }
 }

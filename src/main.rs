@@ -469,12 +469,13 @@ fn run_shell(options: StartupOptions) -> anyhow::Result<()> {
     };
     // Drop the terminal guard before App: Browser::drop can wait for blocked filesystem I/O.
     let mut session = TerminalSession::enter(app.mouse_enabled)?;
+    let (cols, rows) = crossterm::terminal::size()?;
     let in_multiplexer = env::var_os("TMUX").is_some() || env::var_os("STY").is_some();
-    let skip_shm = env::var_os("SSH_TTY").is_some() || env::var_os("SSH_CONNECTION").is_some();
-    let can_probe_kitty = !cfg!(windows)
+    let can_probe_vt = (!cfg!(windows) || console.vt_enabled)
         && !caps.low_bandwidth
         && !app.ascii_mode
-        && caps.color_depth == ui::ColorDepth::TrueColor
+        && caps.color_depth == ui::ColorDepth::TrueColor;
+    let can_probe_kitty = can_probe_vt
         && (!in_multiplexer
             || matches!(
                 app.graphics,
@@ -482,15 +483,38 @@ fn run_shell(options: StartupOptions) -> anyhow::Result<()> {
                     | modtrak::persistence::GraphicsProtocol::Sixel
                     | modtrak::persistence::GraphicsProtocol::ITerm2
             ));
-    app.kitty_support =
-        if can_probe_kitty && app.graphics != modtrak::persistence::GraphicsProtocol::Off {
+    let probe_graphics =
+        can_probe_kitty && app.graphics != modtrak::persistence::GraphicsProtocol::Off;
+    #[cfg(windows)]
+    {
+        if can_probe_vt {
+            let (support, cell_px) = ui::kitty::probe_windows_terminal(probe_graphics, cols, rows);
+            app.kitty_support = support;
+            app.cell_px = cell_px.unwrap_or_default();
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let skip_shm = env::var_os("SSH_TTY").is_some() || env::var_os("SSH_CONNECTION").is_some();
+        app.kitty_support = if probe_graphics {
             ui::kitty::probe_kitty_support(skip_shm)
         } else {
             ui::KittySupport::None
         };
-    app.cell_px = ui::kitty::query_cell_pixel_size().unwrap_or_default();
-    let presenter_kitty = app.effective_kitty_support();
-    let (cols, rows) = crossterm::terminal::size()?;
+        app.cell_px = ui::kitty::query_cell_pixel_size().unwrap_or_default();
+    }
+    let mut presenter_kitty = app.effective_kitty_support();
+    log::debug!(
+        "Terminal graphics probe: detected={:?}, effective={:?}, cell_px={}x{} (win={}x{} @ {}x{})",
+        app.kitty_support,
+        presenter_kitty,
+        app.cell_px.width,
+        app.cell_px.height,
+        app.cell_px.win_width,
+        app.cell_px.win_height,
+        app.cell_px.win_cols,
+        app.cell_px.win_rows,
+    );
     let initial_area = Rect::new(0, 0, cols, rows);
     let mut terminal = Terminal::new(ui::presenter::StagingBackend::new(cols, rows))
         .map_err(|never| match never {})?;
@@ -748,6 +772,12 @@ fn run_shell(options: StartupOptions) -> anyhow::Result<()> {
         if app.mouse_enabled != session.mouse {
             presenter.set_mouse_capture(app.mouse_enabled);
             session.mouse = app.mouse_enabled;
+        }
+        let next_kitty = app.effective_kitty_support();
+        if next_kitty != presenter_kitty {
+            presenter.set_kitty_support(next_kitty);
+            presenter_kitty = next_kitty;
+            dirty = true;
         }
         if app.quitting {
             break;

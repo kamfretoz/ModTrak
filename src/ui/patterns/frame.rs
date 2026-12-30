@@ -406,7 +406,12 @@ fn build_chrome(
             let vis_ch = vp.request.channels.max(1);
             let ch_end = (state.first_channel + vis_ch).min(total_ch.max(state.first_channel + 1));
             let wide = area.width >= 100;
+            let sidebar_shown = state.layout == crate::ui::timeline::TrackerLayout::Detailed
+                && view.density != UiDensity::Compact
+                && inner.width >= 104
+                && !view.channel_telemetry.is_empty();
             if !state.follow
+                && !sidebar_shown
                 && state.subview == TrackerSubView::Pattern
                 && let Some((idx, name)) =
                     row_sample_readout(vp, state.order, state.row, meta.map(|v| &**v))
@@ -439,9 +444,6 @@ fn build_chrome(
                     state.first_channel + 1
                 ));
             }
-            if let Some(badge) = view.engine_badge {
-                status_parts.push(badge.to_owned());
-            }
             let default_status =
                 (!status_parts.is_empty()).then(|| status_parts.join(&format!(" {dot} ")));
             let mut hints = vec![("Tab/F6", "view"), ("t", follow_hint)];
@@ -453,6 +455,10 @@ fn build_chrome(
                     hints.push(("←/→", if wide { "channels" } else { "ch" }));
                     hints.push(("PgUp/Dn", "order"));
                     hints.push(("F", "layout"));
+                    if wide {
+                        hints.push(("O", "scopes"));
+                        hints.push(("M/S", "mute"));
+                    }
                     if total_ch > 8 {
                         hints.push(("Alt+F", if state.channel_fold { "unfold" } else { "fold" }));
                     }

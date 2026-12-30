@@ -599,10 +599,12 @@ fn render_metadata(
             "Format",
             format!("{} ({} ch)", safe_text(&m.format), m.channels),
         ));
-        left_rows.push((
-            "Orders",
-            format!("{:02} orders {dot} {:02} patterns", m.orders, m.patterns),
-        ));
+        if view.active_tab != ActiveTab::Timeline {
+            left_rows.push((
+                "Orders",
+                format!("{:02} orders {dot} {:02} patterns", m.orders, m.patterns),
+            ));
+        }
     } else if let Some(cm) = chip_meta {
         let fmt = safe_text(&cm.format);
         let chip = safe_text(&cm.chip_name);

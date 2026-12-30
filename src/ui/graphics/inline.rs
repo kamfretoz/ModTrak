@@ -938,7 +938,501 @@ pub fn probe_kitty_support(skip_shm: bool) -> KittySupport {
     parse_probe_response(&response)
 }
 
+fn parse_ascii_u16(bytes: &[u8]) -> Option<u16> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let mut val = 0_u32;
+    for &b in bytes {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        val = val.checked_mul(10)?.checked_add(u32::from(b - b'0'))?;
+        if val > u32::from(u16::MAX) {
+            return None;
+        }
+    }
+    u16::try_from(val).ok()
+}
+
+/// Parses an XTWINOPS pixel-dimension reply (`\x1b[<kind>;<height>;<width>t`)
+/// and returns `(width, height)` when both dimensions are non-zero.
+///
+/// Used with `kind = 6` (`CSI 16t` cell pixel size) and `kind = 4` (`CSI 14t` text area pixels).
+pub fn parse_csi_t_response(buf: &[u8], kind: u8) -> Option<(u16, u16)> {
+    let mut idx = 0usize;
+    while idx + 2 < buf.len() {
+        if buf[idx] == 0x1b && buf[idx + 1] == b'[' {
+            let start = idx + 2;
+            let mut j = start;
+            while j < buf.len() && (buf[j].is_ascii_digit() || buf[j] == b';') {
+                j += 1;
+            }
+            if j < buf.len() && buf[j] == b't' {
+                let mut parts = buf[start..j].split(|&b| b == b';');
+                if let (Some(p0), Some(p1), Some(p2), None) =
+                    (parts.next(), parts.next(), parts.next(), parts.next())
+                    && parse_ascii_u16(p0) == Some(u16::from(kind))
+                    && let (Some(height), Some(width)) =
+                        (parse_ascii_u16(p1), parse_ascii_u16(p2))
+                    && width > 0
+                    && height > 0
+                {
+                    return Some((width, height));
+                }
+            }
+        }
+        idx += 1;
+    }
+    None
+}
+
+/// Builds a `CellPixelSize` from `CSI 16t` (`6;H;W`) and/or `CSI 14t` (`4;H;W`) responses.
+pub fn parse_cell_pixel_size(buf: &[u8], cols: u16, rows: u16) -> Option<CellPixelSize> {
+    let cell = parse_csi_t_response(buf, 6);
+    let win = parse_csi_t_response(buf, 4);
+
+    if let Some((win_w, win_h)) = win
+        && cols > 0
+        && rows > 0
+        && win_w >= cols
+        && win_h >= rows
+    {
+        let (width, height) = match cell {
+            Some((cw, ch)) => (cw.clamp(1, 256), ch.clamp(1, 256)),
+            None => ((win_w / cols).clamp(1, 256), (win_h / rows).clamp(1, 256)),
+        };
+        return Some(CellPixelSize {
+            width,
+            height,
+            win_width: win_w,
+            win_height: win_h,
+            win_cols: cols,
+            win_rows: rows,
+        });
+    }
+
+    if let Some((cw, ch)) = cell {
+        return Some(CellPixelSize {
+            width: cw.clamp(1, 256),
+            height: ch.clamp(1, 256),
+            win_width: 0,
+            win_height: 0,
+            win_cols: cols,
+            win_rows: rows,
+        });
+    }
+
+    None
+}
+
+/// Parses an `XTVERSION` DCS reply (`\x1bP>|<text>\x1b\\`).
+pub fn parse_xtversion(buf: &[u8]) -> Option<&str> {
+    const PREFIX: &[u8] = b"\x1bP>|";
+    let start = buf.windows(PREFIX.len()).position(|w| w == PREFIX)? + PREFIX.len();
+    let rest = &buf[start..];
+    let end = rest.windows(2).position(|w| w == b"\x1b\\")?;
+    std::str::from_utf8(&rest[..end])
+        .ok()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+fn windows_terminal_hint(
+    xtversion: Option<&str>,
+    term_program: Option<&str>,
+) -> Option<KittySupport> {
+    let xt_token = xtversion
+        .and_then(|v| v.split(|c: char| c.is_ascii_whitespace() || c == '(' || c == '/').next())
+        .filter(|s| !s.is_empty());
+
+    let classify = |name: &str| -> Option<KittySupport> {
+        if name.eq_ignore_ascii_case("rio")
+            || name.eq_ignore_ascii_case("ghostty")
+            || name.eq_ignore_ascii_case("wintty")
+        {
+            Some(KittySupport::DirectCompressed)
+        } else if name.eq_ignore_ascii_case("wezterm") {
+            // WezTerm ignores negative Kitty z-index layering under text/modals (wezterm#7222);
+            // iTerm2 provides full 24-bit PNGs with ModTrak's modal-cropping path.
+            Some(KittySupport::ITerm2)
+        } else {
+            None
+        }
+    };
+
+    xt_token
+        .and_then(classify)
+        .or_else(|| term_program.and_then(classify))
+}
+
+/// Resolves inline graphics support from a native Windows ConPTY VT probe buffer.
+///
+/// Direct Kitty APC ACKs win first (for fixed ConPTY/non-ConPTY hosts). When ConPTY drops
+/// inbound APC ACKs (`microsoft/terminal#20952`), falls back to `XTVERSION` / `TERM_PROGRAM`
+/// hints for known Kitty/iTerm2 hosts, then DA1 Sixel (`;4;`), then iTerm2 `TERM_PROGRAM`.
+pub fn parse_windows_probe_with_term(buf: &[u8], term_program: Option<&str>) -> KittySupport {
+    let has_zlib = buf.windows(12).any(|w| w == b"\x1b_Gi=33;OK\x1b\\");
+    if has_zlib {
+        return KittySupport::DirectCompressed;
+    }
+    let has_direct = buf.windows(12).any(|w| w == b"\x1b_Gi=31;OK\x1b\\");
+    if has_direct {
+        return KittySupport::Direct;
+    }
+    if let Some(hint) = windows_terminal_hint(parse_xtversion(buf), term_program) {
+        return hint;
+    }
+    if da1_reports_sixel(buf) {
+        return KittySupport::Sixel;
+    }
+    if term_program.is_some_and(is_iterm2_term_program) {
+        return KittySupport::ITerm2;
+    }
+    KittySupport::None
+}
+
+#[cfg(windows)]
+mod win_probe {
+    use std::{
+        io::Write,
+        time::{Duration, Instant},
+    };
+
+    use windows_sys::Win32::{
+        Foundation::{HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0},
+        System::{
+            Console::{
+                ENABLE_VIRTUAL_TERMINAL_INPUT, GetConsoleMode, GetNumberOfConsoleInputEvents,
+                GetStdHandle, INPUT_RECORD, KEY_EVENT, ReadConsoleInputW, STD_INPUT_HANDLE,
+                SetConsoleMode,
+            },
+            Threading::WaitForSingleObject,
+        },
+    };
+
+    use super::{
+        CellPixelSize, KittySupport, encode_base64, has_da1_terminator, parse_cell_pixel_size,
+        parse_windows_probe_with_term,
+    };
+
+    struct ConsoleVtInputGuard {
+        handle: HANDLE,
+        orig_mode: u32,
+        changed: bool,
+    }
+
+    impl ConsoleVtInputGuard {
+        #[allow(unsafe_code)]
+        fn enter() -> Option<Self> {
+            // SAFETY: `GetStdHandle` is safe to call with `STD_INPUT_HANDLE`.
+            let handle = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
+            if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+                return None;
+            }
+            let mut orig_mode = 0_u32;
+            // SAFETY: `handle` is validated non-null and not `INVALID_HANDLE_VALUE`; `orig_mode` is a valid out-pointer.
+            if unsafe { GetConsoleMode(handle, &mut orig_mode) } == 0 {
+                return None;
+            }
+            let changed = (orig_mode & ENABLE_VIRTUAL_TERMINAL_INPUT) == 0;
+            if changed {
+                // SAFETY: `handle` is a valid console input handle verified by `GetConsoleMode`.
+                if unsafe { SetConsoleMode(handle, orig_mode | ENABLE_VIRTUAL_TERMINAL_INPUT) } == 0
+                {
+                    return None;
+                }
+            }
+            Some(Self {
+                handle,
+                orig_mode,
+                changed,
+            })
+        }
+
+        fn handle(&self) -> HANDLE {
+            self.handle
+        }
+    }
+
+    impl Drop for ConsoleVtInputGuard {
+        #[allow(unsafe_code)]
+        fn drop(&mut self) {
+            if self.changed {
+                // SAFETY: `self.handle` is a valid console input handle captured in `enter()`.
+                let _ = unsafe { SetConsoleMode(self.handle, self.orig_mode) };
+            }
+        }
+    }
+
+    #[allow(unsafe_code)]
+    pub(super) fn probe_windows_terminal(
+        probe_graphics: bool,
+        cols: u16,
+        rows: u16,
+    ) -> (KittySupport, Option<CellPixelSize>) {
+        let Some(guard) = ConsoleVtInputGuard::enter() else {
+            return (KittySupport::None, None);
+        };
+
+        let mut query = Vec::with_capacity(256);
+        if probe_graphics {
+            query.extend_from_slice(b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\");
+            let mut zlib_enc =
+                flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+            if zlib_enc.write_all(&[0, 0, 0]).is_ok()
+                && let Ok(compressed) = zlib_enc.finish()
+            {
+                let mut b64 = Vec::new();
+                encode_base64(&compressed, &mut b64);
+                query.extend_from_slice(b"\x1b_Gi=33,s=1,v=1,a=q,t=d,f=24,o=z;");
+                query.extend_from_slice(&b64);
+                query.extend_from_slice(b"\x1b\\");
+            }
+            query.extend_from_slice(b"\x1b[>0q");
+        }
+        query.extend_from_slice(b"\x1b[16t\x1b[14t\x1b[c");
+
+        {
+            let mut stdout = std::io::stdout().lock();
+            if stdout.write_all(&query).is_err() || stdout.flush().is_err() {
+                return (KittySupport::None, None);
+            }
+        }
+
+        let deadline = Instant::now() + Duration::from_millis(150);
+        let mut response = Vec::with_capacity(256);
+        let mut records = [INPUT_RECORD::default(); 64];
+        let mut utf8_buf = [0_u8; 4];
+
+        loop {
+            let rem = deadline.saturating_duration_since(Instant::now());
+            if rem.is_zero() {
+                break;
+            }
+            let rem_ms = u32::try_from(rem.as_millis()).unwrap_or(u32::MAX).max(1);
+            // SAFETY: `guard.handle()` is a valid console input handle.
+            let wait = unsafe { WaitForSingleObject(guard.handle(), rem_ms) };
+            if wait != WAIT_OBJECT_0 {
+                break;
+            }
+
+            let mut pending = 0_u32;
+            // SAFETY: `guard.handle()` is a valid console input handle and `pending` is a valid out-pointer.
+            if unsafe { GetNumberOfConsoleInputEvents(guard.handle(), &mut pending) } == 0
+                || pending == 0
+            {
+                continue;
+            }
+
+            let to_read = pending.min(records.len() as u32);
+            let mut read_count = 0_u32;
+            // SAFETY: `records` has capacity for at least `to_read` `INPUT_RECORD`s and `read_count` is a valid out-pointer.
+            if unsafe {
+                ReadConsoleInputW(
+                    guard.handle(),
+                    records.as_mut_ptr(),
+                    to_read,
+                    &mut read_count,
+                )
+            } == 0
+            {
+                break;
+            }
+
+            let n = usize::try_from(read_count).unwrap_or(0).min(records.len());
+            for rec in &records[..n] {
+                if u32::from(rec.EventType) != KEY_EVENT {
+                    continue;
+                }
+                // SAFETY: `EventType == KEY_EVENT` guarantees the `KeyEvent` union variant is initialized.
+                let key = unsafe { rec.Event.KeyEvent };
+                if key.bKeyDown == 0 {
+                    continue;
+                }
+                // SAFETY: `ReadConsoleInputW` populates `UnicodeChar` on `KEY_EVENT_RECORD_0`.
+                let code_unit = unsafe { key.uChar.UnicodeChar };
+                if code_unit == 0 {
+                    continue;
+                }
+                if let Some(ch) = char::from_u32(u32::from(code_unit)) {
+                    let encoded = ch.encode_utf8(&mut utf8_buf);
+                    for _ in 0..key.wRepeatCount.max(1) {
+                        response.extend_from_slice(encoded.as_bytes());
+                        if response.len() >= 2048 {
+                            break;
+                        }
+                    }
+                }
+                if response.len() >= 2048 {
+                    break;
+                }
+            }
+
+            if has_da1_terminator(&response) || response.len() >= 2048 {
+                break;
+            }
+        }
+
+        drop(guard);
+
+        let cell_px = parse_cell_pixel_size(&response, cols, rows);
+        let support = if probe_graphics {
+            let term_prog = std::env::var("TERM_PROGRAM").ok();
+            parse_windows_probe_with_term(&response, term_prog.as_deref())
+        } else {
+            KittySupport::None
+        };
+        (support, cell_px)
+    }
+}
+
+/// Runs a single-round-trip startup VT probe on native Windows consoles for graphics protocol
+/// capabilities and `CSI 16t`/`14t` cell pixel dimensions.
+#[cfg(windows)]
+pub fn probe_windows_terminal(
+    probe_graphics: bool,
+    cols: u16,
+    rows: u16,
+) -> (KittySupport, Option<CellPixelSize>) {
+    win_probe::probe_windows_terminal(probe_graphics, cols, rows)
+}
+
 #[cfg(not(unix))]
 pub fn probe_kitty_support(_skip_shm: bool) -> KittySupport {
     KittySupport::None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_csi_t_handles_cell_and_window_pixel_responses() {
+        let buf = b"\x1b[I\x1b[6;20;10t\x1b[4;800;1200t\x1b[?61;4c";
+        assert_eq!(parse_csi_t_response(buf, 6), Some((10, 20)));
+        assert_eq!(parse_csi_t_response(buf, 4), Some((1200, 800)));
+        assert_eq!(parse_csi_t_response(b"\x1b[6;0;10t", 6), None);
+        assert_eq!(parse_csi_t_response(b"\x1b[6;20;0t", 6), None);
+        assert_eq!(parse_csi_t_response(b"\x1b[6;20t", 6), None);
+        assert_eq!(parse_csi_t_response(b"\x1b[6;99999;10t", 6), None);
+    }
+
+    #[test]
+    fn parse_cell_pixel_size_combines_16t_and_14t() {
+        let both = parse_cell_pixel_size(b"\x1b[6;20;10t\x1b[4;800;1200t\x1b[?61;4c", 120, 40);
+        assert_eq!(
+            both,
+            Some(CellPixelSize {
+                width: 10,
+                height: 20,
+                win_width: 1200,
+                win_height: 800,
+                win_cols: 120,
+                win_rows: 40,
+            })
+        );
+
+        let only_16t = parse_cell_pixel_size(b"\x1b[6;18;9t\x1b[?61;4c", 120, 40);
+        assert_eq!(
+            only_16t,
+            Some(CellPixelSize {
+                width: 9,
+                height: 18,
+                win_width: 0,
+                win_height: 0,
+                win_cols: 120,
+                win_rows: 40,
+            })
+        );
+
+        let only_14t = parse_cell_pixel_size(b"\x1b[4;720;1080t\x1b[?61;4c", 120, 40);
+        assert_eq!(
+            only_14t,
+            Some(CellPixelSize {
+                width: 9,
+                height: 18,
+                win_width: 1080,
+                win_height: 720,
+                win_cols: 120,
+                win_rows: 40,
+            })
+        );
+
+        // Reject bogus 14t smaller than grid cell count and empty responses.
+        assert_eq!(parse_cell_pixel_size(b"\x1b[4;10;10t", 120, 40), None);
+        assert_eq!(parse_cell_pixel_size(b"\x1b[?61;4c", 120, 40), None);
+    }
+
+    #[test]
+    fn parse_xtversion_extracts_dcs_payload() {
+        assert_eq!(
+            parse_xtversion(b"\x1bP>|WezTerm 20240203-110809\x1b\\\x1b[?61;4c"),
+            Some("WezTerm 20240203-110809")
+        );
+        assert_eq!(
+            parse_xtversion(b"\x1bP>|ghostty 1.4.0\x1b\\\x1b[?62;22c"),
+            Some("ghostty 1.4.0")
+        );
+        assert_eq!(parse_xtversion(b"\x1bP>|\x1b\\"), None);
+        assert_eq!(parse_xtversion(b"\x1b[?61;4c"), None);
+    }
+
+    #[test]
+    fn parse_windows_probe_resolves_target_terminals() {
+        // Real Kitty APC ACKs win first (e.g. fixed ConPTY).
+        assert_eq!(
+            parse_windows_probe_with_term(b"\x1b_Gi=33;OK\x1b\\\x1b[?61;4c", Some("WezTerm")),
+            KittySupport::DirectCompressed
+        );
+        assert_eq!(
+            parse_windows_probe_with_term(b"\x1b_Gi=31;OK\x1b\\\x1b[?61;4c", None),
+            KittySupport::Direct
+        );
+
+        // Rio / Wintty / Ghostty under ConPTY where APC ACKs are dropped.
+        assert_eq!(
+            parse_windows_probe_with_term(b"\x1b[?61;4c", Some("rio")),
+            KittySupport::DirectCompressed
+        );
+        assert_eq!(
+            parse_windows_probe_with_term(b"\x1bP>|ghostty 1.4.0\x1b\\\x1b[?62;22c", None),
+            KittySupport::DirectCompressed
+        );
+        assert_eq!(
+            parse_windows_probe_with_term(b"\x1bP>|wintty 0.2.0\x1b\\\x1b[?62;22c", None),
+            KittySupport::DirectCompressed
+        );
+
+        // WezTerm prefers iTerm2 on Windows to avoid negative z-index modal glitches.
+        assert_eq!(
+            parse_windows_probe_with_term(
+                b"\x1bP>|WezTerm 20250101\x1b\\\x1b[?65;4c",
+                Some("WezTerm")
+            ),
+            KittySupport::ITerm2
+        );
+
+        // Windows Terminal & Contour report Sixel in DA1.
+        assert_eq!(
+            parse_windows_probe_with_term(b"\x1b[?61;4;6;7;21;22c", None),
+            KittySupport::Sixel
+        );
+        assert_eq!(
+            parse_windows_probe_with_term(b"\x1b[?61;4c", Some("contour")),
+            KittySupport::Sixel
+        );
+
+        // Non-matching XTVERSION word containing "rio" must not falsely match Rio.
+        assert_eq!(
+            parse_windows_probe_with_term(b"\x1bP>|SuperiorTerm 1.0\x1b\\\x1b[?61;6c", None),
+            KittySupport::None
+        );
+
+        // Legacy conhost (no Sixel in DA1, no TERM_PROGRAM).
+        assert_eq!(
+            parse_windows_probe_with_term(b"\x1b[?61;6c", None),
+            KittySupport::None
+        );
+    }
 }

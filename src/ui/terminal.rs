@@ -378,6 +378,7 @@ struct SharedFrameSlot {
     force_clear: bool,
     shutdown: bool,
     pending_mouse: Option<bool>,
+    pending_kitty: Option<KittySupport>,
     splash: Option<(Buffer, Instant)>,
 }
 
@@ -390,6 +391,7 @@ impl SharedFrameSlot {
             force_clear: false,
             shutdown: false,
             pending_mouse: None,
+            pending_kitty: None,
             splash: None,
         }
     }
@@ -509,6 +511,15 @@ impl PresenterHandle {
         cvar.notify_one();
     }
 
+    /// Updates the active inline graphics protocol on the presenter thread, clearing stale
+    /// placements from the previous protocol before redrawing.
+    pub fn set_kitty_support(&self, support: KittySupport) {
+        let (lock, cvar) = &*self.shared;
+        let mut guard = lock.lock();
+        guard.pending_kitty = Some(support);
+        cvar.notify_one();
+    }
+
     pub fn close(&mut self) -> io::Result<()> {
         let (lock, cvar) = &*self.shared;
         {
@@ -602,7 +613,7 @@ fn run_presenter(
     busy: Arc<AtomicBool>,
     initial_area: Rect,
     synchronized_output: bool,
-    kitty_support: KittySupport,
+    mut kitty_support: KittySupport,
 ) -> io::Result<()> {
     set_current_thread_nice(5);
     let mut stdout = io::stdout().lock();
@@ -613,7 +624,7 @@ fn run_presenter(
     let mut gfx_state = GfxSidebandState::default();
 
     loop {
-        let (has_frame, force_clear, pending_mouse, shutdown) = {
+        let (has_frame, mut force_clear, pending_mouse, pending_kitty, shutdown) = {
             let (lock, cvar) = &*shared;
             let mut guard = lock.lock();
             if !guard.has_frame {
@@ -622,6 +633,7 @@ fn run_presenter(
             while !guard.has_frame
                 && !guard.force_clear
                 && guard.pending_mouse.is_none()
+                && guard.pending_kitty.is_none()
                 && !guard.shutdown
             {
                 if let Some((_, due)) = guard.splash {
@@ -641,13 +653,14 @@ fn run_presenter(
                 }
             }
             if guard.shutdown {
-                (false, false, None, true)
+                (false, false, None, None, true)
             } else {
                 let has_frame = guard.take_ready_at(&mut draw_buf, &mut draw_gfx, Instant::now());
                 let force_clear = guard.force_clear;
                 guard.force_clear = false;
                 let pending_mouse = guard.pending_mouse.take();
-                (has_frame, force_clear, pending_mouse, false)
+                let pending_kitty = guard.pending_kitty.take();
+                (has_frame, force_clear, pending_mouse, pending_kitty, false)
             }
         };
 
@@ -667,6 +680,18 @@ fn run_presenter(
             } else {
                 let _ = crossterm::execute!(stdout, crossterm::event::DisableMouseCapture);
             }
+        }
+
+        if let Some(next_kitty) = pending_kitty
+            && next_kitty != kitty_support
+        {
+            let mut cleanup = Vec::with_capacity(32);
+            gfx_state.clear_all(&mut cleanup, kitty_support);
+            if !cleanup.is_empty() {
+                stdout.write_all(&cleanup)?;
+            }
+            kitty_support = next_kitty;
+            force_clear = true;
         }
 
         let area_changed = has_frame && prev_buf.area != draw_buf.area;
