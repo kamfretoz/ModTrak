@@ -11,7 +11,6 @@ use std::{
     time::Instant,
 };
 
-use chrono::Timelike;
 use modtrak_audio_core::MasterDspConfig;
 use ratatui::layout::Rect;
 
@@ -292,8 +291,6 @@ pub(in crate::ui) fn render_vfd(
     let tc = theme_colors(target.theme);
     let is_sixel = target.kitty_support == KittySupport::Sixel;
     let compact = ph < 240;
-    let now_local = chrono::Local::now();
-    let clock_hm = (now_local.hour(), now_local.minute());
 
     let mut hasher = DefaultHasher::new();
     "vfd".hash(&mut hasher);
@@ -324,7 +321,6 @@ pub(in crate::ui) fn render_vfd(
         tel.tracker_order,
         tel.track_title,
         tel.engine_label,
-        clock_hm,
     )
         .hash(&mut hasher);
     (
@@ -449,7 +445,7 @@ pub(in crate::ui) fn render_vfd(
 
             match tel.mode {
                 VfdMode::Console => {
-                    console::draw_lit(&mut cache.out, geom, &tc, frame, clock_hm, compact);
+                    console::draw_lit(&mut cache.out, geom, &tc, frame, compact);
                 }
                 VfdMode::ScopeDeck => scope_deck::draw_lit(&mut cache.out, geom, &tc, frame),
                 VfdMode::Perspective => perspective::draw_lit(&mut cache.out, geom, &tc, frame),

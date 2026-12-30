@@ -28,6 +28,10 @@ impl GlassRect {
     }
 }
 
+pub(super) fn glass_bg_rgb(tc: &ThemeColors) -> [u8; 3] {
+    lerp_rgb([0, 0, 0], tc.surface, 0.72)
+}
+
 pub(super) fn build_static_faceplate(
     canvas: &mut PixelCanvas,
     pw: u32,
@@ -45,7 +49,7 @@ pub(super) fn build_static_faceplate(
     canvas.resize_clear(pw, ph, outer_bg);
 
     let bezel_rgb = lerp_rgb([0, 0, 0], tc.raised, 0.85);
-    let glass_rgb = lerp_rgb([0, 0, 0], tc.surface, 0.72);
+    let glass_rgb = glass_bg_rgb(tc);
     // Concentric corner radii: outer 8, inset 4 -> inner 4.
     canvas.fill_rounded_rect(1, 1, pw as i32 - 1, ph as i32 - 1, 7, Rgba::rgb(bezel_rgb));
     canvas.stroke_rounded_rect(
@@ -221,30 +225,78 @@ pub(super) struct Seg14Metrics {
 fn seg14_mask(b: u8) -> u16 {
     match b.to_ascii_uppercase() {
         b'A' => (1 << 0) | (1 << 1) | (1 << 2) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7),
+        b'B' => (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 7) | (1 << 9) | (1 << 12),
+        b'C' => (1 << 0) | (1 << 3) | (1 << 4) | (1 << 5),
         b'D' => (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 9) | (1 << 12),
         b'E' => (1 << 0) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7),
+        b'F' => (1 << 0) | (1 << 4) | (1 << 5) | (1 << 6),
+        b'G' => (1 << 0) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 7),
+        b'H' => (1 << 1) | (1 << 2) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7),
+        b'I' => (1 << 0) | (1 << 3) | (1 << 9) | (1 << 12),
+        b'J' => (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4),
+        b'K' => (1 << 4) | (1 << 5) | (1 << 6) | (1 << 10) | (1 << 13),
+        b'L' => (1 << 3) | (1 << 4) | (1 << 5),
         b'M' => (1 << 1) | (1 << 2) | (1 << 4) | (1 << 5) | (1 << 8) | (1 << 10),
         b'N' => (1 << 1) | (1 << 2) | (1 << 4) | (1 << 5) | (1 << 8) | (1 << 13),
         b'O' => (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5),
         b'P' => (1 << 0) | (1 << 1) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7),
+        b'Q' => (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 13),
         b'R' => (1 << 0) | (1 << 1) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7) | (1 << 13),
         b'S' => (1 << 0) | (1 << 2) | (1 << 3) | (1 << 5) | (1 << 6) | (1 << 7),
         b'T' => (1 << 0) | (1 << 9) | (1 << 12),
         b'U' => (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5),
+        b'V' => (1 << 4) | (1 << 5) | (1 << 10) | (1 << 11),
+        b'W' => (1 << 1) | (1 << 2) | (1 << 4) | (1 << 5) | (1 << 11) | (1 << 13),
+        b'X' => (1 << 8) | (1 << 10) | (1 << 11) | (1 << 13),
+        b'Y' => (1 << 8) | (1 << 10) | (1 << 12),
+        b'Z' => (1 << 0) | (1 << 3) | (1 << 10) | (1 << 11),
         b'0' => {
             (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 10) | (1 << 11)
         }
+        b'1' => (1 << 1) | (1 << 2),
+        b'2' => (1 << 0) | (1 << 1) | (1 << 3) | (1 << 4) | (1 << 6) | (1 << 7),
+        b'3' => (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 6) | (1 << 7),
+        b'4' => (1 << 1) | (1 << 2) | (1 << 5) | (1 << 6) | (1 << 7),
+        b'5' => (1 << 0) | (1 << 2) | (1 << 3) | (1 << 5) | (1 << 6) | (1 << 7),
+        b'6' => (1 << 0) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7),
+        b'7' => (1 << 0) | (1 << 1) | (1 << 2),
+        b'8' => (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7),
+        b'9' => (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 5) | (1 << 6) | (1 << 7),
+        b'-' => (1 << 6) | (1 << 7),
+        b'+' => (1 << 6) | (1 << 7) | (1 << 9) | (1 << 12),
+        b'/' => (1 << 10) | (1 << 11),
+        b'*' => 0x3FFF,
         _ => 0,
+    }
+}
+
+pub(super) fn seg14_str_width(slots: usize, cw: i32, gap: i32) -> i32 {
+    if slots == 0 {
+        0
+    } else {
+        slots as i32 * cw + (slots as i32 - 1) * gap
     }
 }
 
 pub(super) fn draw_seg14_str(canvas: &mut PixelCanvas, s: &str, m: Seg14Metrics, col: Rgba) {
     let wf = m.cw as f32;
     let hf = m.h as f32;
-    let p = 1.5_f32;
-    for (idx, b) in s.bytes().enumerate() {
+    let stroke = (hf * 0.085).clamp(1.6, 3.6);
+    let p = (stroke * 0.85).max(1.5);
+    let mut slot = 0i32;
+    for b in s.bytes() {
+        if b == b'.' {
+            let dot_x = if slot > 0 {
+                (m.x + (slot - 1) * (m.cw + m.gap) + m.cw) as f32 + m.gap as f32 * 0.45
+            } else {
+                m.x as f32
+            };
+            let dot_y = m.y as f32 + hf - stroke * 0.45;
+            canvas.draw_disc_aa(dot_x + 0.5, dot_y + 0.5, (stroke * 0.65).max(1.2), col);
+            continue;
+        }
         let mask = seg14_mask(b);
-        let ox = (m.x + idx as i32 * (m.cw + m.gap)) as f32;
+        let ox = (m.x + slot * (m.cw + m.gap)) as f32;
         let oy = m.y as f32;
         let cx = ox + wf * 0.5;
         let cy = oy + hf * 0.5;
@@ -272,8 +324,9 @@ pub(super) fn draw_seg14_str(canvas: &mut PixelCanvas, s: &str, m: Seg14Metrics,
             }
         }
         if let Some(path) = pb.finish() {
-            canvas.stroke_path(&path, 1.6, col, LineJoin::Round, LineCap::Round);
+            canvas.stroke_path(&path, stroke, col, LineJoin::Round, LineCap::Round);
         }
+        slot += 1;
     }
 }
 
