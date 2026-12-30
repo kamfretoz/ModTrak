@@ -366,7 +366,18 @@ pub(in crate::ui) fn render_body(
                     Cell::from(format!("{d:>8}")).style(Style::default().fg(ink(app, MUTED))),
                 );
             }
-            Row::new(cells)
+            let row_style = if is_sel {
+                if plain {
+                    Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
+                } else {
+                    Style::default()
+                        .bg(crate::ui::palette::SELECTED_ROW)
+                        .add_modifier(Modifier::BOLD)
+                }
+            } else {
+                Style::default()
+            };
+            Row::new(cells).style(row_style)
         })
         .collect();
 

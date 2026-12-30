@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::sync::{LazyLock, RwLock};
 
 pub(in crate::ui) const SURFACE: Color = Color::Rgb(21, 25, 28);
-pub(in crate::ui) const RAISED: Color = Color::Rgb(34, 40, 44);
+pub(in crate::ui) const RAISED: Color = Color::Rgb(40, 48, 53);
 pub(in crate::ui) const TEXT: Color = Color::Rgb(229, 236, 236);
 pub(in crate::ui) const MUTED: Color = Color::Rgb(169, 183, 186);
 pub(in crate::ui) const DIVIDER: Color = Color::Rgb(102, 116, 120);
@@ -17,6 +17,9 @@ pub(in crate::ui) const FOCUS: Color = Color::Rgb(105, 221, 228);
 pub(in crate::ui) const PLAYING: Color = Color::Rgb(121, 220, 164);
 pub(in crate::ui) const SIGNAL_LOW: Color = Color::Rgb(82, 117, 101);
 pub(in crate::ui) const PLAYING_ROW: Color = Color::Rgb(33, 52, 49);
+// Focus-tinted selected-row background (16% from SURFACE toward FOCUS).
+// Mapped onto each theme's SURFACE -> FOCUS axis by `themed_scalar`.
+pub(in crate::ui) const SELECTED_ROW: Color = Color::Rgb(34, 56, 60);
 pub(in crate::ui) const WARNING: Color = Color::Rgb(255, 208, 128);
 pub(in crate::ui) const ERROR: Color = Color::Rgb(255, 135, 145);
 pub(in crate::ui) const INFO: Color = Color::Rgb(157, 215, 225);
@@ -37,7 +40,7 @@ const CLASSIC: [Color; 12] = [
 ];
 const RETROWAVE: [Color; 12] = [
     Color::Rgb(17, 11, 34),
-    Color::Rgb(30, 20, 59),
+    Color::Rgb(36, 25, 70),
     Color::Rgb(244, 238, 255),
     Color::Rgb(167, 153, 204),
     Color::Rgb(118, 92, 165),
@@ -51,7 +54,7 @@ const RETROWAVE: [Color; 12] = [
 ];
 const VAPORWAVE: [Color; 12] = [
     Color::Rgb(28, 18, 46),
-    Color::Rgb(45, 29, 71),
+    Color::Rgb(52, 34, 82),
     Color::Rgb(249, 238, 250),
     Color::Rgb(199, 178, 214),
     Color::Rgb(138, 105, 170),
@@ -65,7 +68,7 @@ const VAPORWAVE: [Color; 12] = [
 ];
 const CYBERPUNK: [Color; 12] = [
     Color::Rgb(10, 13, 20),
-    Color::Rgb(18, 24, 36),
+    Color::Rgb(24, 32, 48),
     Color::Rgb(226, 232, 240),
     Color::Rgb(148, 163, 184),
     Color::Rgb(94, 112, 144),
@@ -79,7 +82,7 @@ const CYBERPUNK: [Color; 12] = [
 ];
 const VFD_PHOSPHOR: [Color; 12] = [
     Color::Rgb(8, 13, 14),
-    Color::Rgb(16, 24, 25),
+    Color::Rgb(22, 34, 36),
     Color::Rgb(234, 248, 245),
     Color::Rgb(136, 178, 174),
     Color::Rgb(78, 122, 120),

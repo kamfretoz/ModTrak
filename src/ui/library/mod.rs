@@ -395,7 +395,7 @@ pub(super) fn render_body(
                     }
                 } else if focused_pane {
                     Style::default()
-                        .bg(crate::ui::theme::RAISED)
+                        .bg(crate::ui::theme::SELECTED_ROW)
                         .add_modifier(Modifier::BOLD)
                 } else {
                     Style::default().bg(crate::ui::theme::RAISED)

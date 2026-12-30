@@ -11,7 +11,7 @@ use crate::ui::{
     chrome::{ink_flag, rounded_block_flags},
     filter_bar::{self, FilterBarSpec},
     hit_map::{FilterBarHit, FilterOwner, ListHit},
-    palette::{DIVIDER, FOCUS, INFO, MUTED, PLAYING, SURFACE, TEXT, WARNING},
+    palette::{DIVIDER, FOCUS, INFO, MUTED, PLAYING, SELECTED_ROW, SURFACE, TEXT, WARNING},
     text::{format_ext, format_mmss, safe_text, short_parent_dir},
 };
 use crate::{
@@ -355,7 +355,18 @@ pub(in crate::ui) fn render_inner(
                         .style(Style::default().fg(ink(if playing { PLAYING } else { MUTED }))),
                 );
             }
-            Row::new(cells)
+            let row_style = if selected {
+                if opts.plain {
+                    Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
+                } else {
+                    Style::default()
+                        .bg(SELECTED_ROW)
+                        .add_modifier(Modifier::BOLD)
+                }
+            } else {
+                Style::default()
+            };
+            Row::new(cells).style(row_style)
         })
         .collect();
 

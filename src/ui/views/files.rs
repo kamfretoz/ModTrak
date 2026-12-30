@@ -285,6 +285,8 @@ pub(in crate::ui) fn render_body(
                     } else {
                         Style::default().add_modifier(Modifier::BOLD)
                     }
+                } else if focused_pane {
+                    Style::default().bg(crate::ui::palette::SELECTED_ROW)
                 } else {
                     Style::default().bg(crate::ui::palette::RAISED)
                 }
