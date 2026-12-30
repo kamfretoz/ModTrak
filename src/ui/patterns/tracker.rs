@@ -144,6 +144,25 @@ pub(super) fn sidebar_visible(
     }
 }
 
+/// Distributes `grid_ch_w` across `count` channel columns in O(N) integer math (no Kasuari
+/// solver), guaranteeing exact full-bleed coverage with widths differing by at most 1 cell.
+fn split_channel_columns(row_w: u16, grid_ch_w: u16, count: usize) -> Vec<(u16, u16)> {
+    let mut cols = Vec::with_capacity(count);
+    let n = u16::try_from(count).unwrap_or(0);
+    if n == 0 {
+        return cols;
+    }
+    let base_w = grid_ch_w / n;
+    let rem = grid_ch_w % n;
+    let mut cur_x = row_w;
+    for i in 0..n {
+        let w = base_w + u16::from(i < rem);
+        cols.push((cur_x, w));
+        cur_x = cur_x.saturating_add(w);
+    }
+    cols
+}
+
 /// Computes full-bleed right workspace width so `grid_w + pane_w == area_width` always,
 /// while keeping the pattern grid visually dominant (>= 55% of width).
 fn compute_pane_width(
@@ -359,34 +378,18 @@ pub(super) fn render(
         0
     };
 
-    let mut constraints = Vec::with_capacity(visible_channels + 3);
-    constraints.push(Constraint::Length(row_label));
-    if global_w > 0 {
-        constraints.push(Constraint::Length(global_w));
-    }
-    for _ in 0..channels.len() {
-        constraints.push(Constraint::Fill(1));
-    }
-    if pane_w > 0 {
-        constraints.push(Constraint::Length(pane_w));
-    }
-    let slots = Layout::horizontal(constraints).split(canvas);
-    let ch_slot_start = 1 + usize::from(global_w > 0);
-    let channel_cols: Vec<(u16, u16)> = (0..channels.len())
-        .map(|i| {
-            let r = slots[ch_slot_start + i];
-            (r.x.saturating_sub(canvas.x), r.width)
-        })
-        .collect();
+    // Split channel columns with O(N) integer math instead of Ratatui's Kasuari solver:
+    // Ratatui's `configure_fill_constraints` generates O(N^2) pairwise constraints across
+    // `Constraint::Fill(1)` entries, which causes Kasuari simplex cycling/hangs at >= 30 channels.
+    let grid_ch_w = canvas.width.saturating_sub(row_w).saturating_sub(pane_w);
+    let channel_cols = split_channel_columns(row_w, grid_ch_w, channels.len());
     let min_ch_w = channel_cols
         .iter()
         .map(|&(_, w)| w)
         .min()
         .unwrap_or(min_col);
     let pane_x = if pane_w > 0 {
-        slots[ch_slot_start + channels.len()]
-            .x
-            .saturating_sub(canvas.x)
+        canvas.width.saturating_sub(pane_w)
     } else {
         channel_cols
             .last()
@@ -3133,5 +3136,28 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    #[test]
+    fn channel_columns_split_is_exact_and_fast_up_to_64_channels() {
+        for n in [1usize, 4, 8, 16, 24, 30, 32, 48, 64] {
+            let row_w = 5u16;
+            let total_w = (n as u16) * 18 + 37;
+            let pane_w = 32u16;
+            let grid_ch_w = total_w - row_w - pane_w;
+            let cols = split_channel_columns(row_w, grid_ch_w, n);
+            assert_eq!(cols.len(), n);
+            let mut expected_x = row_w;
+            let mut min_w = u16::MAX;
+            let mut max_w = 0u16;
+            for &(x, w) in &cols {
+                assert_eq!(x, expected_x);
+                expected_x += w;
+                min_w = min_w.min(w);
+                max_w = max_w.max(w);
+            }
+            assert_eq!(expected_x, total_w - pane_w);
+            assert!(max_w - min_w <= 1);
+        }
     }
 }

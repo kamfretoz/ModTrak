@@ -678,6 +678,7 @@ fn run_shell(options: StartupOptions) -> anyhow::Result<()> {
             let mut total = 0usize;
             let mut input_handled = false;
             let mut resized = false;
+            let mut pending_resize: Option<(u16, u16)> = None;
             loop {
                 match event::read()? {
                     Event::Key(key) => {
@@ -699,12 +700,7 @@ fn run_shell(options: StartupOptions) -> anyhow::Result<()> {
                         }
                     }
                     Event::Resize(w, h) => {
-                        terminal.backend_mut().set_size(w, h);
-                        let _ = terminal.resize(Rect::new(0, 0, w, h));
-                        if let Some(px) = ui::kitty::query_cell_pixel_size() {
-                            app.cell_px = px;
-                        }
-                        presenter.request_clear();
+                        pending_resize = Some((w, h));
                         resized = true;
                         dirty = true;
                         had_non_ignored_event = true;
@@ -739,6 +735,14 @@ fn run_shell(options: StartupOptions) -> anyhow::Result<()> {
                 {
                     break;
                 }
+            }
+            if let Some((w, h)) = pending_resize {
+                terminal.backend_mut().set_size(w, h);
+                let _ = terminal.resize(Rect::new(0, 0, w, h));
+                if let Some(px) = ui::kitty::query_cell_pixel_size() {
+                    app.cell_px = px;
+                }
+                presenter.request_clear();
             }
             if input_handled {
                 app.commit_state();
