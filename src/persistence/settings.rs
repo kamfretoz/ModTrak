@@ -268,7 +268,7 @@ impl DashPane {
         match self {
             Self::Scope => "Oscilloscope",
             Self::Spectrum => "Spectrum",
-            Self::OctaveRta => "1/3 Oct RTA",
+            Self::OctaveRta => "31-Band RTA",
             Self::Spectrogram => "Spectrogram",
             Self::Levels => "Levels",
             Self::Goniometer => "Goniometer",

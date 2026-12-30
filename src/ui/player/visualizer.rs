@@ -33,7 +33,7 @@ const VISUAL_MODES: [(Visual, &str, &str); 9] = [
     (Visual::Levels, "Levels", "Lvl"),
     (Visual::Goniometer, "Goniometer", "Gonio"),
     (Visual::Spectrum, "Spectrum", "Spec"),
-    (Visual::OctaveRta, "1/3 Oct RTA", "RTA"),
+    (Visual::OctaveRta, "31-Band RTA", "RTA"),
     (Visual::Spectrogram, "Spectrogram", "Spectro"),
     (Visual::NoteDots, "Pitch Roll", "Pitch"),
 ];
