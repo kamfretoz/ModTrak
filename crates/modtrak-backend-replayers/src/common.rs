@@ -560,6 +560,8 @@ fn read_metadata<E: EngineFfi>(
         samples,
         instruments,
         subsongs,
+        channel_names: Vec::new(),
+        pattern_names: Vec::new(),
         patterns: usize::try_from(raw.patterns).unwrap_or(0),
         orders,
         extra,
@@ -999,6 +1001,9 @@ impl<E: EngineFfi> TrackerBackend for ReplayerDecoder<E> {
             playing_channels: raw.playing_channels,
             global_volume: u16::try_from(raw.global_volume).ok(),
             channel_vu: raw.channel_vu,
+            channel_vu_left: raw.channel_vu,
+            channel_vu_right: raw.channel_vu,
+            has_stereo_vu: false,
             channel_vu_len: raw.channel_vu_len.min(64),
         }
     }

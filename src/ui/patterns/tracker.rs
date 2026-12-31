@@ -655,15 +655,24 @@ fn render_orders_strip(
 
     let prefix = if area.width >= 96 {
         let pat_str = pattern.map_or_else(|| "--".to_owned(), |id| format!("{id:02}"));
+        let pat_name = pattern
+            .and_then(|id| ctx.extras?.pattern_names.get(id))
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty());
+        let pat_name_suffix = pat_name.map_or_else(String::new, |name| {
+            let safe = crate::ui::text::safe_text(name);
+            let clipped = crate::ui::text::clip_ellipsis(&safe, 16, ascii);
+            format!(" \"{clipped}\"")
+        });
         let pat_count = ctx.extras.map_or(0, |e| e.pattern_count);
         if pat_count > 0 {
             format!(
-                "Orders {:02}/{:02}{sep}Pat {pat_str}/{pat_count:02}  ",
+                "Orders {:02}/{:02}{sep}Pat {pat_str}/{pat_count:02}{pat_name_suffix}  ",
                 selected, view.order_count
             )
         } else {
             format!(
-                "Orders {:02}/{:02}{sep}Pat {pat_str}  ",
+                "Orders {:02}/{:02}{sep}Pat {pat_str}{pat_name_suffix}  ",
                 selected, view.order_count
             )
         }
@@ -857,7 +866,19 @@ fn render_channel_headers(
             " "
         };
         ch_title.clear();
-        let (vu_off, vu_max) = if area.width >= 70 && ch_w >= 19 {
+        let custom_name = ctx
+            .extras
+            .and_then(|e| e.channel_names.get(channel))
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty());
+        let (vu_off, vu_max) = if let Some(name) = custom_name {
+            let safe = crate::ui::text::safe_text(name);
+            let max_name = usize::from(ch_w.saturating_sub(9)).clamp(3, 12);
+            let clipped = crate::ui::text::clip_ellipsis(&safe, max_name, ascii);
+            let _ = write!(ch_title, "{lead}{:02}:{clipped} ", channel + 1);
+            let used = u16::try_from(display_width(&ch_title)).unwrap_or(6);
+            (used, ch_w.saturating_sub(used + 2).min(20))
+        } else if area.width >= 70 && ch_w >= 19 {
             let _ = write!(ch_title, "{lead}Channel {:02} ", channel + 1);
             (12u16, ch_w.saturating_sub(14).min(28))
         } else {
@@ -1437,8 +1458,10 @@ fn render_rows(
             } => {
                 let playing = is_current_order && audible_row == Some(row_index);
                 let is_selected = is_current_order && row_index == selected_row;
-                let is_bar = row_index.is_multiple_of(16);
-                let is_beat = row_index.is_multiple_of(4);
+                let beat_rows = usize::from(ctx.flags.rows_per_beat.max(1));
+                let bar_rows = usize::from(ctx.flags.rows_per_bar.max(ctx.flags.rows_per_beat.max(1)));
+                let is_bar = row_index.is_multiple_of(bar_rows);
+                let is_beat = row_index.is_multiple_of(beat_rows);
                 if !ascii && is_current_order {
                     let row_bg = if playing {
                         Some(PLAYING_ROW)
@@ -1485,9 +1508,18 @@ fn render_rows(
                 } else {
                     ' '
                 };
-                let three_digit = grid.row_label >= 6 || row_index >= 100;
+                let hex = ctx.flags.hex_rows;
+                let three_digit = grid.row_label >= 6 || (!hex && row_index >= 100) || (hex && row_index >= 0x100);
                 marker.clear();
-                if three_digit && grid.row_label < 6 {
+                if hex {
+                    if three_digit && grid.row_label < 6 {
+                        let _ = write!(marker, "{lead}{row_index:03X}");
+                    } else if three_digit {
+                        let _ = write!(marker, "{lead}{row_index:03X}{tail}");
+                    } else {
+                        let _ = write!(marker, "{lead}{row_index:02X}{tail}");
+                    }
+                } else if three_digit && grid.row_label < 6 {
                     let _ = write!(marker, "{lead}{row_index:03}");
                 } else if three_digit {
                     let _ = write!(marker, "{lead}{row_index:03}{tail}");
@@ -2901,12 +2933,24 @@ fn render_active_voices(
             ascii,
         );
         if let Some(vo) = vu_off {
-            let vu = if muted {
-                0
+            if extras.has_stereo_vu && SIDEBAR_VU_W >= 4 {
+                let (vu_l, vu_r) = if muted {
+                    (0, 0)
+                } else {
+                    (
+                        extras.channel_vu_left.get(channel).copied().unwrap_or(0),
+                        extras.channel_vu_right.get(channel).copied().unwrap_or(0),
+                    )
+                };
+                render_stereo_vu(frame, area, x + vo, y, SIDEBAR_VU_W, vu_l, vu_r, ascii);
             } else {
-                state.vu_level(channel, chan_vu)
-            };
-            render_est_vu(frame, area, x + vo, y, SIDEBAR_VU_W, vu, ascii);
+                let vu = if muted {
+                    0
+                } else {
+                    state.vu_level(channel, chan_vu)
+                };
+                render_est_vu(frame, area, x + vo, y, SIDEBAR_VU_W, vu, ascii);
+            }
         }
         if let Some(po) = pan_off {
             render_pan_bar(frame, area, x + po, y, tel.pan, ascii);
@@ -2970,6 +3014,46 @@ fn render_est_vu(
         area.y + y,
         slots,
         f32::from(level) / 255.0,
+        None,
+        ascii,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_stereo_vu(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    x: u16,
+    y: u16,
+    max_slots: u16,
+    left: u8,
+    right: u8,
+    ascii: bool,
+) {
+    let avail = area.width.saturating_sub(x);
+    let slots = max_slots.min(avail);
+    if slots < 4 {
+        render_est_vu(frame, area, x, y, slots, left.max(right), ascii);
+        return;
+    }
+    let half = slots / 2;
+    let right_x = x + half;
+    let right_slots = slots.saturating_sub(half);
+    super::super::animations::render_subcell_bar(
+        frame.buffer_mut(),
+        area.x + x,
+        area.y + y,
+        half,
+        f32::from(left) / 255.0,
+        None,
+        ascii,
+    );
+    super::super::animations::render_subcell_bar(
+        frame.buffer_mut(),
+        area.x + right_x,
+        area.y + y,
+        right_slots,
+        f32::from(right) / 255.0,
         None,
         ascii,
     );

@@ -48,6 +48,8 @@ pub fn probe_metadata_memory(bytes: &[u8]) -> Option<TrackerMetadata> {
         samples: Vec::new(),
         instruments: Vec::new(),
         subsongs: Vec::new(),
+        channel_names: Vec::new(),
+        pattern_names: Vec::new(),
         patterns: usize::try_from(module.num_patterns()).unwrap_or(0),
         orders: usize::try_from(module.num_orders()).unwrap_or(0),
         extra,
@@ -96,6 +98,12 @@ impl OpenMptBackend {
         let subsongs = (0..module.num_subsongs())
             .map(|index| module.subsong_name(index))
             .collect();
+        let channel_names = (0..module.num_channels())
+            .map(|index| module.channel_name(index))
+            .collect();
+        let pattern_names = (0..module.num_patterns())
+            .map(|index| module.pattern_name(index))
+            .collect();
         let mut format = module.metadata(c"type_long");
         if format.is_empty() {
             format = module.metadata(c"type");
@@ -129,6 +137,8 @@ impl OpenMptBackend {
             samples,
             instruments,
             subsongs,
+            channel_names,
+            pattern_names,
             patterns: usize::try_from(module.num_patterns()).unwrap_or(0),
             orders: usize::try_from(module.num_orders()).unwrap_or(0),
             extra,
@@ -195,16 +205,21 @@ impl TrackerBackend for OpenMptBackend {
 
     fn position(&mut self) -> TrackerPosition {
         let mut channel_vu = [0_u8; 64];
+        let mut channel_vu_left = [0_u8; 64];
+        let mut channel_vu_right = [0_u8; 64];
         let len = self.metadata.channels.min(channel_vu.len());
-        for (channel, slot) in channel_vu[..len].iter_mut().enumerate() {
-            let raw = self
-                .module
-                .current_channel_vu_mono(i32::try_from(channel).unwrap_or(i32::MAX));
-            *slot = if raw.is_finite() {
+        let to_u8 = |raw: f32| {
+            if raw.is_finite() {
                 (raw.clamp(0.0, 1.0) * 255.0).round() as u8
             } else {
                 0
-            };
+            }
+        };
+        for channel in 0..len {
+            let idx = i32::try_from(channel).unwrap_or(i32::MAX);
+            channel_vu[channel] = to_u8(self.module.current_channel_vu_mono(idx));
+            channel_vu_left[channel] = to_u8(self.module.current_channel_vu_left(idx));
+            channel_vu_right[channel] = to_u8(self.module.current_channel_vu_right(idx));
         }
         TrackerPosition {
             seconds: self.module.position_seconds(),
@@ -216,6 +231,9 @@ impl TrackerBackend for OpenMptBackend {
             playing_channels: self.module.current_playing_channels(),
             global_volume: None,
             channel_vu,
+            channel_vu_left,
+            channel_vu_right,
+            has_stereo_vu: true,
             channel_vu_len: len as u8,
         }
     }
@@ -432,14 +450,21 @@ impl TrackerBackend for OpenMptBackend {
                 f64::from(dsp.opl_volume_factor.clamp(0.0, 4.0)),
             );
         }
-        if prev_dsp.is_none_or(|p| p.loop_policy != dsp.loop_policy) {
+        if prev_dsp.is_none_or(|p| p.dither != dsp.dither) {
+            self.module
+                .ctl_set_integer(c"dither", dsp.dither.openmpt_ctl_value());
+        }
+        if prev_dsp
+            .is_none_or(|p| p.loop_policy != dsp.loop_policy || p.loop_count != dsp.loop_count)
+        {
             match dsp.loop_policy {
                 LoopEndPolicy::Stop => {
                     self.module.set_repeat_count(0);
                     self.module.ctl_set_text(c"play.at_end", c"stop");
                 }
                 LoopEndPolicy::LoopOnceFade => {
-                    self.module.set_repeat_count(1);
+                    self.module
+                        .set_repeat_count(i32::from(dsp.loop_count.clamp(1, 10)));
                     self.module.ctl_set_text(c"play.at_end", c"fadeout");
                 }
                 LoopEndPolicy::LoopForever => {

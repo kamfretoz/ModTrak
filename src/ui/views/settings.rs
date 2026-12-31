@@ -39,10 +39,12 @@ pub enum SettingId {
     MasterEqHigh,
     MasterReverb,
     MasterChorus,
+    MasterStereoSwap,
     // Engines > Tracker
     TrackerEngine,
     StereoSeparation,
     Interpolation,
+    DitherMode,
     AmigaFilter,
     LedFilter,
     TimingMode,
@@ -59,6 +61,8 @@ pub enum SettingId {
     SkipShortSubsongs,
     // Playback
     LoopPolicy,
+    LoopCount,
+    FadeoutSecs,
     MidiLoopPolicy,
     Repeat,
     Shuffle,
@@ -82,6 +86,9 @@ pub enum SettingId {
     VisualTabs,
     VisualCycle,
     VisualCycleOrder,
+    PatternHexRows,
+    PatternRowsPerBeat,
+    PatternRowsPerBar,
     DashPane0,
     DashPane1,
     DashPane2,
@@ -175,6 +182,12 @@ pub const SETTINGS_SPECS: &[SettingSpec] = &[
         subtab: 1,
         group: Some("Effects"),
     },
+    SettingSpec {
+        id: SettingId::MasterStereoSwap,
+        category: SettingsCategory::Audio,
+        subtab: 1,
+        group: Some("Effects"),
+    },
     // Engines > Tracker
     SettingSpec {
         id: SettingId::TrackerEngine,
@@ -190,6 +203,12 @@ pub const SETTINGS_SPECS: &[SettingSpec] = &[
     },
     SettingSpec {
         id: SettingId::Interpolation,
+        category: SettingsCategory::Engines,
+        subtab: 0,
+        group: Some("Tracker"),
+    },
+    SettingSpec {
+        id: SettingId::DitherMode,
         category: SettingsCategory::Engines,
         subtab: 0,
         group: Some("Tracker"),
@@ -271,6 +290,18 @@ pub const SETTINGS_SPECS: &[SettingSpec] = &[
     // Playback
     SettingSpec {
         id: SettingId::LoopPolicy,
+        category: SettingsCategory::Playback,
+        subtab: 0,
+        group: None,
+    },
+    SettingSpec {
+        id: SettingId::LoopCount,
+        category: SettingsCategory::Playback,
+        subtab: 0,
+        group: None,
+    },
+    SettingSpec {
+        id: SettingId::FadeoutSecs,
         category: SettingsCategory::Playback,
         subtab: 0,
         group: None,
@@ -366,6 +397,24 @@ pub const SETTINGS_SPECS: &[SettingSpec] = &[
         category: SettingsCategory::Interface,
         subtab: 0,
         group: Some("Appearance"),
+    },
+    SettingSpec {
+        id: SettingId::PatternHexRows,
+        category: SettingsCategory::Interface,
+        subtab: 0,
+        group: Some("Patterns"),
+    },
+    SettingSpec {
+        id: SettingId::PatternRowsPerBeat,
+        category: SettingsCategory::Interface,
+        subtab: 0,
+        group: Some("Patterns"),
+    },
+    SettingSpec {
+        id: SettingId::PatternRowsPerBar,
+        category: SettingsCategory::Interface,
+        subtab: 0,
+        group: Some("Patterns"),
     },
     SettingSpec {
         id: SettingId::DeckScope,
@@ -586,6 +635,7 @@ pub fn setting_meta(id: SettingId) -> (&'static str, &'static str, Option<&'stat
         SettingId::MasterEqHigh => ("High (8 kHz)", "Treble shelf (-12 to +12 dB)", None),
         SettingId::MasterReverb => ("Reverb", "Wet mix (0-100%)", None),
         SettingId::MasterChorus => ("Chorus", "Stereo wet mix (0-100%)", None),
+        SettingId::MasterStereoSwap => ("Swap L/R", "Swap left and right stereo output channels", None),
         SettingId::TrackerEngine => (
             "Engine",
             "Auto picks PT2, FT2, ST3, or IT2 by format",
@@ -593,12 +643,17 @@ pub fn setting_meta(id: SettingId) -> (&'static str, &'static str, Option<&'stat
         ),
         SettingId::StereoSeparation => (
             "Stereo Separation",
-            "0% mono, 100% default, 200% wide",
+            "0% Mono, 50% Soft Amiga, 100% Std, 200% Hard Amiga",
             None,
         ),
         SettingId::Interpolation => (
             "Interpolation",
             "Resampling filter (None keeps aliasing)",
+            None,
+        ),
+        SettingId::DitherMode => (
+            "Output Dither",
+            "Dithering for 16-bit OpenMPT playback & export",
             None,
         ),
         SettingId::AmigaFilter => (
@@ -645,6 +700,31 @@ pub fn setting_meta(id: SettingId) -> (&'static str, &'static str, Option<&'stat
             ("Allow Duplicates", "Allow same track twice in queue", None)
         }
         SettingId::LoopPolicy => ("Song End", "What happens at module end/loop", None),
+        SettingId::LoopCount => (
+            "Loop Count",
+            "Number of repeats before fadeout (1-10)",
+            None,
+        ),
+        SettingId::FadeoutSecs => (
+            "Fadeout Duration",
+            "Default fadeout seconds on loop end / export",
+            None,
+        ),
+        SettingId::PatternHexRows => (
+            "Hex Row Numbers",
+            "Display pattern rows in hexadecimal (00-3F)",
+            None,
+        ),
+        SettingId::PatternRowsPerBeat => (
+            "Rows Per Beat",
+            "Minor row highlight interval in pattern grid",
+            None,
+        ),
+        SettingId::PatternRowsPerBar => (
+            "Rows Per Bar",
+            "Major bar highlight interval in pattern grid",
+            None,
+        ),
         SettingId::MidiLoopPolicy => (
             "MIDI Loop Markers",
             "CC#111, loopStart, and EMIDI loop tags",
@@ -1091,14 +1171,24 @@ fn label_and_value(app: &App, id: SettingId) -> (&'static str, String, bool) {
             (label, format!("< {text} >"), false)
         }
         SettingId::TrackerEngine => (label, format!("< {} >", app.tracker_engine.label()), false),
-        SettingId::StereoSeparation => (
-            label,
-            format!("< {}% >", app.tracker_dsp.stereo_separation),
-            false,
-        ),
+        SettingId::StereoSeparation => {
+            let preset = match app.tracker_dsp.stereo_separation {
+                0 => "0% (Mono)".to_owned(),
+                50 => "50% (Soft Amiga)".to_owned(),
+                100 => "100% (Std)".to_owned(),
+                200 => "200% (Hard Amiga)".to_owned(),
+                v => format!("{v}%"),
+            };
+            (label, format!("< {preset} >"), false)
+        }
         SettingId::Interpolation => (
             label,
             format!("< {} >", app.tracker_dsp.interpolation.label()),
+            false,
+        ),
+        SettingId::DitherMode => (
+            label,
+            format!("< {} >", app.tracker_dsp.dither.label()),
             false,
         ),
         SettingId::AmigaFilter => (
@@ -1129,6 +1219,31 @@ fn label_and_value(app: &App, id: SettingId) -> (&'static str, String, bool) {
         SettingId::LoopPolicy => (
             label,
             format!("< {} >", app.tracker_dsp.loop_policy.label()),
+            false,
+        ),
+        SettingId::LoopCount => (
+            label,
+            format!("< {}x >", app.tracker_dsp.loop_count),
+            false,
+        ),
+        SettingId::FadeoutSecs => (
+            label,
+            format!("< {:.1}s >", app.tracker_dsp.fadeout_secs),
+            false,
+        ),
+        SettingId::PatternHexRows => (
+            label,
+            format_on_off(app.pattern_hex_rows, ascii),
+            app.pattern_hex_rows,
+        ),
+        SettingId::PatternRowsPerBeat => (
+            label,
+            format!("< {} >", app.pattern_rows_per_beat),
+            false,
+        ),
+        SettingId::PatternRowsPerBar => (
+            label,
+            format!("< {} >", app.pattern_rows_per_bar),
             false,
         ),
         SettingId::MidiLoopPolicy => (
@@ -1188,6 +1303,11 @@ fn label_and_value(app: &App, id: SettingId) -> (&'static str, String, bool) {
             let pct = (app.master_dsp.chorus_mix * 100.0).round() as u8;
             (label, format!("< {pct}% >"), false)
         }
+        SettingId::MasterStereoSwap => (
+            label,
+            format_on_off(app.master_dsp.stereo_swap, ascii),
+            app.master_dsp.stereo_swap,
+        ),
         SettingId::MidiEngine => (label, format!("< {} >", app.midi_engine.label()), false),
         SettingId::MidiOutPort => {
             let text = match &app.midi_out_port {
@@ -1486,6 +1606,32 @@ pub fn enum_options(app: &App, id: SettingId) -> Option<Vec<(String, bool, bool)
             )
         })
         .collect(),
+        SettingId::StereoSeparation => [
+            (0_u16, "0% — Mono"),
+            (50_u16, "50% — Soft Amiga"),
+            (100_u16, "100% — Standard"),
+            (150_u16, "150% — Wide"),
+            (200_u16, "200% — Hard Amiga (LRRL)"),
+        ]
+        .into_iter()
+        .map(|(val, name)| {
+            (
+                name.to_owned(),
+                app.tracker_dsp.stereo_separation == val,
+                val == 100,
+            )
+        })
+        .collect(),
+        SettingId::DitherMode => modtrak_audio_core::DitherMode::ALL
+            .into_iter()
+            .map(|m| {
+                (
+                    m.label().to_owned(),
+                    app.tracker_dsp.dither == m,
+                    m == modtrak_audio_core::DitherMode::Auto,
+                )
+            })
+            .collect(),
         SettingId::AmigaFilter => [
             AmigaFilterMode::Auto,
             AmigaFilterMode::Off,

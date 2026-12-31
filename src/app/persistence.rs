@@ -123,6 +123,9 @@ impl App {
                 crate::persistence::TrackerLayoutChoice::Detailed
             }
         };
+        settings.pattern_hex_rows = self.pattern_hex_rows;
+        settings.pattern_rows_per_beat = self.pattern_rows_per_beat;
+        settings.pattern_rows_per_bar = self.pattern_rows_per_bar;
         settings.deck_panel_policy = self.deck_panel_policy;
         settings.info_panel = self.info_panel;
         settings.split_view = self.split_view;
@@ -405,6 +408,11 @@ impl App {
                 crate::ui::timeline::TrackerLayout::Detailed
             }
         };
+        self.pattern_hex_rows = settings.pattern_hex_rows;
+        self.pattern_rows_per_beat = settings.pattern_rows_per_beat.clamp(1, 16);
+        self.pattern_rows_per_bar = settings
+            .pattern_rows_per_bar
+            .clamp(self.pattern_rows_per_beat, 64);
         self.deck_panel_policy = settings.deck_panel_policy;
         self.info_panel = settings.info_panel;
         self.split_view = settings.split_view;

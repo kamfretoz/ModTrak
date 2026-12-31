@@ -333,6 +333,8 @@ impl XmpBackend {
                 samples,
                 instruments,
                 subsongs,
+                channel_names: Vec::new(),
+                pattern_names: Vec::new(),
                 patterns: usize::try_from(modtrak_xmp_num_patterns(raw)).unwrap_or(0),
                 orders: usize::try_from(modtrak_xmp_num_orders(raw)).unwrap_or(0),
                 extra,
@@ -514,6 +516,9 @@ impl TrackerBackend for XmpBackend {
             playing_channels,
             global_volume: u16::try_from(global_volume).ok(),
             channel_vu,
+            channel_vu_left: channel_vu,
+            channel_vu_right: channel_vu,
+            has_stereo_vu: false,
             channel_vu_len: vu_len as u8,
         }
     }
@@ -716,7 +721,7 @@ impl TrackerBackend for XmpBackend {
             };
             let loop_target = match dsp.loop_policy {
                 LoopEndPolicy::Stop => 1,
-                LoopEndPolicy::LoopOnceFade => 2,
+                LoopEndPolicy::LoopOnceFade => i32::from(dsp.loop_count.clamp(1, 10)) + 1,
                 LoopEndPolicy::LoopForever => 0,
             };
             // SAFETY: `raw` is valid.

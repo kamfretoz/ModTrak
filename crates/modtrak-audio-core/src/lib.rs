@@ -11,9 +11,9 @@ pub mod sync;
 pub mod tracker;
 
 pub use dsp::{
-    AmigaFilterMode, EbuR128Meter, InterpolationMode, LedFilterMode, LinearResampler,
-    LoopEndPolicy, MasterDspChain, MasterDspConfig, MidiLoopPolicy, TimingMode, TrackerDspConfig,
-    apply_stereo_separation,
+    AmigaFilterMode, DitherMode, EbuR128Meter, InterpolationMode, LedFilterMode, LinearResampler,
+    LoopEndPolicy, MasterDspChain, MasterDspConfig, MidiLoopPolicy, TimingMode, TpdfDither,
+    TrackerDspConfig, apply_stereo_separation,
 };
 
 pub use simd::{

@@ -181,6 +181,97 @@ impl MidiLoopPolicy {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DitherMode {
+    #[default]
+    Auto,
+    None,
+    Rectangular,
+    Triangular,
+}
+
+impl DitherMode {
+    pub const ALL: [Self; 4] = [Self::Auto, Self::None, Self::Rectangular, Self::Triangular];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::None => "None",
+            Self::Rectangular => "Rect 0.5-bit",
+            Self::Triangular => "Triangular 1-bit",
+        }
+    }
+
+    pub const fn openmpt_ctl_value(self) -> i64 {
+        match self {
+            Self::None => 0,
+            Self::Auto => 1,
+            Self::Rectangular => 2,
+            Self::Triangular => 3,
+        }
+    }
+
+    pub const fn step(self, forward: bool) -> Self {
+        match (self, forward) {
+            (Self::Auto, true) | (Self::Rectangular, false) => Self::None,
+            (Self::None, true) | (Self::Triangular, false) => Self::Rectangular,
+            (Self::Rectangular, true) | (Self::Auto, false) => Self::Triangular,
+            (Self::Triangular, true) | (Self::None, false) => Self::Auto,
+        }
+    }
+}
+
+/// Zero-allocation deterministic PRNG dither generator for 16-bit PCM quantization.
+#[derive(Debug, Clone, Copy)]
+pub struct TpdfDither {
+    state: u32,
+}
+
+impl Default for TpdfDither {
+    fn default() -> Self {
+        Self { state: 0x9E37_79B9 }
+    }
+}
+
+impl TpdfDither {
+    #[inline]
+    fn next_unit(&mut self) -> f32 {
+        let mut x = self.state;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.state = x;
+        // Map u32 to [-0.5, 0.5)
+        (x as f32) * (1.0 / 4_294_967_296.0) - 0.5
+    }
+
+    /// Quantize a normalized `[-1.0, 1.0]` sample to `i16` using the requested dither mode.
+    #[inline]
+    pub fn quantize_i16(&mut self, sample: f32, mode: DitherMode) -> i16 {
+        let s = if sample.is_finite() {
+            sample.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        let noise = match mode {
+            DitherMode::None => 0.0,
+            DitherMode::Rectangular => self.next_unit() * 0.5,
+            DitherMode::Auto | DitherMode::Triangular => self.next_unit() + self.next_unit(),
+        };
+        let scaled = (s * 32_767.0 + noise).round().clamp(-32_768.0, 32_767.0);
+        scaled as i16
+    }
+}
+
+fn default_loop_count() -> u8 {
+    1
+}
+
+fn default_fadeout_secs() -> f32 {
+    3.0
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TrackerDspConfig {
@@ -195,6 +286,12 @@ pub struct TrackerDspConfig {
     /// OPL FM volume multiplier (`0.0..=4.0`, default `1.0`).
     pub opl_volume_factor: f32,
     pub loop_policy: LoopEndPolicy,
+    #[serde(default = "default_loop_count")]
+    pub loop_count: u8,
+    #[serde(default = "default_fadeout_secs")]
+    pub fadeout_secs: f32,
+    #[serde(default)]
+    pub dither: DitherMode,
 }
 
 impl Default for TrackerDspConfig {
@@ -208,6 +305,9 @@ impl Default for TrackerDspConfig {
             volume_ramping: -1,
             opl_volume_factor: 1.0,
             loop_policy: LoopEndPolicy::Stop,
+            loop_count: 1,
+            fadeout_secs: 3.0,
+            dither: DitherMode::Auto,
         }
     }
 }
@@ -230,6 +330,15 @@ impl TrackerDspConfig {
             return Err(format!(
                 "opl_volume_factor {} out of range 0.0..=4.0",
                 self.opl_volume_factor
+            ));
+        }
+        if !(1..=10).contains(&self.loop_count) {
+            return Err(format!("loop_count {} out of range 1..=10", self.loop_count));
+        }
+        if !self.fadeout_secs.is_finite() || !(0.0..=15.0).contains(&self.fadeout_secs) {
+            return Err(format!(
+                "fadeout_secs {} out of range 0.0..=15.0",
+                self.fadeout_secs
             ));
         }
         Ok(())
@@ -342,6 +451,8 @@ pub struct MasterDspConfig {
     pub reverb_mix: f32,
     #[serde(default)]
     pub chorus_mix: f32,
+    #[serde(default)]
+    pub stereo_swap: bool,
 }
 
 impl Default for MasterDspConfig {
@@ -355,6 +466,7 @@ impl Default for MasterDspConfig {
             eq_high_db: 0.0,
             reverb_mix: 0.0,
             chorus_mix: 0.0,
+            stereo_swap: false,
         }
     }
 }
@@ -373,6 +485,7 @@ impl MasterDspConfig {
             eq_high_db: clamp_fin(self.eq_high_db, -12.0, 12.0, 0.0),
             reverb_mix: clamp_fin(self.reverb_mix, 0.0, 1.0, 0.0),
             chorus_mix: clamp_fin(self.chorus_mix, 0.0, 1.0, 0.0),
+            stereo_swap: self.stereo_swap,
         }
     }
 
@@ -779,9 +892,11 @@ impl MasterDspChain {
         let chorus_mix = self.config.chorus_mix;
         let reverb_mix = self.config.reverb_mix;
         let norm_active = self.config.loudness_norm;
+        let swap = self.config.stereo_swap;
         if !active_eq
             && chorus_mix <= 0.001
             && reverb_mix <= 0.001
+            && !swap
             && (!norm_active || (self.loudness_gain - 1.0).abs() <= 1e-4)
         {
             return;
@@ -796,6 +911,9 @@ impl MasterDspChain {
             }
             if !r.is_finite() {
                 r = 0.0;
+            }
+            if swap {
+                std::mem::swap(&mut l, &mut r);
             }
             if active_eq {
                 (l, r) = self.eq_state[0].process(&self.eq_low, l, r);
@@ -936,5 +1054,58 @@ impl EbuR128Meter {
         };
         let lufs = (-0.691 + 10.0 * mean_z.max(1e-12).log10()).clamp(-70.0, 6.0);
         (lufs, peak_db)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dither_quantization_bounds_and_modes() {
+        let mut dither = TpdfDither::default();
+        assert_eq!(dither.quantize_i16(0.0, DitherMode::None), 0);
+        assert_eq!(dither.quantize_i16(1.0, DitherMode::None), 32_767);
+        assert_eq!(dither.quantize_i16(-1.0, DitherMode::None), -32_767);
+        assert_eq!(dither.quantize_i16(f32::NAN, DitherMode::None), 0);
+        for _ in 0..64 {
+            let q = dither.quantize_i16(0.0, DitherMode::Triangular);
+            assert!((-2..=2).contains(&q));
+        }
+        assert_eq!(DitherMode::None.openmpt_ctl_value(), 0);
+        assert_eq!(DitherMode::Auto.openmpt_ctl_value(), 1);
+        assert_eq!(DitherMode::Rectangular.openmpt_ctl_value(), 2);
+        assert_eq!(DitherMode::Triangular.openmpt_ctl_value(), 3);
+    }
+
+    #[test]
+    fn master_dsp_stereo_swap_flips_channels() {
+        let mut chain = MasterDspChain::new(48_000);
+        chain.set_config(&MasterDspConfig {
+            stereo_swap: true,
+            ..MasterDspConfig::default()
+        });
+        let mut left = [0.25_f32, -0.5, 0.1, 0.0];
+        let mut right = [-0.75_f32, 0.4, -0.2, 0.6];
+        chain.process_block(&mut left, &mut right);
+        assert!((left[0] + 0.75).abs() < 1e-6);
+        assert!((right[0] - 0.25).abs() < 1e-6);
+        assert!((left[3] - 0.6).abs() < 1e-6);
+        assert!(right[3].abs() < 1e-6);
+    }
+
+    #[test]
+    fn tracker_dsp_validate_loop_count_and_fadeout() {
+        let mut cfg = TrackerDspConfig::default();
+        assert!(cfg.validate().is_ok());
+        cfg.loop_count = 0;
+        assert!(cfg.validate().is_err());
+        cfg.loop_count = 11;
+        assert!(cfg.validate().is_err());
+        cfg.loop_count = 3;
+        cfg.fadeout_secs = -0.5;
+        assert!(cfg.validate().is_err());
+        cfg.fadeout_secs = 5.0;
+        assert!(cfg.validate().is_ok());
     }
 }

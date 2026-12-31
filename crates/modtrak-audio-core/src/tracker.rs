@@ -79,6 +79,8 @@ pub struct TrackerMetadata {
     pub samples: Vec<String>,
     pub instruments: Vec<String>,
     pub subsongs: Vec<String>,
+    pub channel_names: Vec<String>,
+    pub pattern_names: Vec<String>,
     pub patterns: usize,
     pub orders: usize,
     pub extra: TrackerExtraMetadata,
@@ -96,6 +98,9 @@ pub struct TrackerPosition {
     pub playing_channels: i32,
     pub global_volume: Option<u16>,
     pub channel_vu: [u8; 64],
+    pub channel_vu_left: [u8; 64],
+    pub channel_vu_right: [u8; 64],
+    pub has_stereo_vu: bool,
     pub channel_vu_len: u8,
 }
 

@@ -602,6 +602,12 @@ const fn default_true() -> bool {
 const fn default_scrolloff() -> usize {
     3
 }
+const fn default_rows_per_beat() -> u8 {
+    4
+}
+const fn default_rows_per_bar() -> u8 {
+    16
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -750,6 +756,12 @@ pub struct Settings {
     pub deck_scope_mode: DeckScopeMode,
     #[serde(default, deserialize_with = "deserialize_enum_or_default")]
     pub tracker_layout: TrackerLayoutChoice,
+    #[serde(default)]
+    pub pattern_hex_rows: bool,
+    #[serde(default = "default_rows_per_beat")]
+    pub pattern_rows_per_beat: u8,
+    #[serde(default = "default_rows_per_bar")]
+    pub pattern_rows_per_bar: u8,
     #[serde(default, deserialize_with = "deserialize_enum_or_default")]
     pub deck_panel_policy: DeckPanelPolicy,
     #[serde(default)]
@@ -845,6 +857,9 @@ impl Default for Settings {
             deck_center_mode: DeckCenterChoice::Spectrum,
             deck_scope_mode: DeckScopeMode::XyScope,
             tracker_layout: TrackerLayoutChoice::Standard,
+            pattern_hex_rows: false,
+            pattern_rows_per_beat: 4,
+            pattern_rows_per_bar: 16,
             deck_panel_policy: DeckPanelPolicy::KeyHints,
             info_panel: false,
             split_view: true,
@@ -888,6 +903,10 @@ impl Settings {
         }
         self.volume = self.volume.clamp(0.0, 1.0);
         self.scrolloff = self.scrolloff.min(5);
+        self.pattern_rows_per_beat = self.pattern_rows_per_beat.clamp(1, 16);
+        self.pattern_rows_per_bar = self
+            .pattern_rows_per_bar
+            .clamp(self.pattern_rows_per_beat, 64);
         if let Some(secs) = self.sid_silence_timeout_secs {
             if secs == 0 {
                 self.sid_silence_timeout_secs = None;

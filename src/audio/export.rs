@@ -213,6 +213,8 @@ fn write_wav_samples(
     left: &[f32],
     right: &[f32],
     bit_depth: WavBitDepth,
+    dither_mode: modtrak_audio_core::DitherMode,
+    dither: &mut modtrak_audio_core::TpdfDither,
 ) -> io::Result<u64> {
     let frames_total = left.len().min(right.len());
     let mut written = 0_u64;
@@ -226,15 +228,26 @@ fn write_wav_samples(
             let mut bytes = [0_u8; CHUNK_FRAMES * 4];
             while offset < frames_total {
                 let n = (frames_total - offset).min(CHUNK_FRAMES);
-                for (dst, (&l, &r)) in frames[..n].iter_mut().zip(
-                    left[offset..offset + n]
+                if dither_mode == modtrak_audio_core::DitherMode::None {
+                    for (dst, (&l, &r)) in frames[..n].iter_mut().zip(
+                        left[offset..offset + n]
+                            .iter()
+                            .zip(&right[offset..offset + n]),
+                    ) {
+                        dst[0] = modtrak_audio_core::simd::sanitize_sample(l);
+                        dst[1] = modtrak_audio_core::simd::sanitize_sample(r);
+                    }
+                    crate::audio::output::simd::write_stereo_i16(&frames[..n], &mut pcm16[..n * 2]);
+                } else {
+                    for (i, (&l, &r)) in left[offset..offset + n]
                         .iter()
-                        .zip(&right[offset..offset + n]),
-                ) {
-                    dst[0] = modtrak_audio_core::simd::sanitize_sample(l);
-                    dst[1] = modtrak_audio_core::simd::sanitize_sample(r);
+                        .zip(&right[offset..offset + n])
+                        .enumerate()
+                    {
+                        pcm16[i * 2] = dither.quantize_i16(l, dither_mode);
+                        pcm16[i * 2 + 1] = dither.quantize_i16(r, dither_mode);
+                    }
                 }
-                crate::audio::output::simd::write_stereo_i16(&frames[..n], &mut pcm16[..n * 2]);
                 #[cfg(target_endian = "little")]
                 {
                     let raw: Vec<u8> = pcm16[..n * 2]
@@ -564,16 +577,25 @@ trait AudioSink {
 struct WavSink {
     writer: BufWriter<File>,
     bit_depth: WavBitDepth,
+    dither_mode: modtrak_audio_core::DitherMode,
+    dither: modtrak_audio_core::TpdfDither,
     data_bytes: u64,
 }
 
 impl WavSink {
-    fn create(output: &Path, sample_rate: u32, bit_depth: WavBitDepth) -> anyhow::Result<Self> {
+    fn create(
+        output: &Path,
+        sample_rate: u32,
+        bit_depth: WavBitDepth,
+        dither_mode: modtrak_audio_core::DitherMode,
+    ) -> anyhow::Result<Self> {
         let mut writer = BufWriter::new(File::create(output)?);
         write_wav_header(&mut writer, sample_rate, bit_depth, 0)?;
         Ok(Self {
             writer,
             bit_depth,
+            dither_mode,
+            dither: modtrak_audio_core::TpdfDither::default(),
             data_bytes: 0,
         })
     }
@@ -581,7 +603,14 @@ impl WavSink {
 
 impl AudioSink for WavSink {
     fn write_chunk(&mut self, left: &[f32], right: &[f32]) -> anyhow::Result<()> {
-        self.data_bytes += write_wav_samples(&mut self.writer, left, right, self.bit_depth)?;
+        self.data_bytes += write_wav_samples(
+            &mut self.writer,
+            left,
+            right,
+            self.bit_depth,
+            self.dither_mode,
+            &mut self.dither,
+        )?;
         if self.data_bytes > u64::from(u32::MAX - 36) {
             anyhow::bail!("WAV output exceeds 4 GiB RIFF limit");
         }
@@ -613,11 +642,17 @@ struct FlacSink {
     sample_rate: usize,
     block_size: usize,
     pending_i32: Vec<i32>,
+    dither_mode: modtrak_audio_core::DitherMode,
+    dither: modtrak_audio_core::TpdfDither,
     bytes_written: u64,
 }
 
 impl FlacSink {
-    fn create(output: &Path, sample_rate: u32) -> anyhow::Result<Self> {
+    fn create(
+        output: &Path,
+        sample_rate: u32,
+        dither_mode: modtrak_audio_core::DitherMode,
+    ) -> anyhow::Result<Self> {
         let config = FlacEncoderConfig::default()
             .into_verified()
             .map_err(|(_, err)| anyhow::anyhow!("FLAC encoder config invalid: {err:?}"))?;
@@ -647,6 +682,8 @@ impl FlacSink {
             sample_rate: rate,
             block_size,
             pending_i32: Vec::with_capacity(block_size * 4),
+            dither_mode,
+            dither: modtrak_audio_core::TpdfDither::default(),
             bytes_written,
         })
     }
@@ -687,8 +724,8 @@ impl FlacSink {
 impl AudioSink for FlacSink {
     fn write_chunk(&mut self, left: &[f32], right: &[f32]) -> anyhow::Result<()> {
         for (&l, &r) in left.iter().zip(right.iter()) {
-            let li = (l.clamp(-1.0, 1.0) * 32767.0).round() as i32;
-            let ri = (r.clamp(-1.0, 1.0) * 32767.0).round() as i32;
+            let li = i32::from(self.dither.quantize_i16(l, self.dither_mode));
+            let ri = i32::from(self.dither.quantize_i16(r, self.dither_mode));
             self.pending_i32.push(li);
             self.pending_i32.push(ri);
         }
@@ -841,14 +878,22 @@ impl AudioSink for OpusSink {
 struct RawPcmSink<W: Write> {
     writer: BufWriter<W>,
     bit_depth: WavBitDepth,
+    dither_mode: modtrak_audio_core::DitherMode,
+    dither: modtrak_audio_core::TpdfDither,
     bytes_written: u64,
 }
 
 impl<W: Write> RawPcmSink<W> {
-    fn new(writer: W, bit_depth: WavBitDepth) -> Self {
+    fn new(
+        writer: W,
+        bit_depth: WavBitDepth,
+        dither_mode: modtrak_audio_core::DitherMode,
+    ) -> Self {
         Self {
             writer: BufWriter::new(writer),
             bit_depth,
+            dither_mode,
+            dither: modtrak_audio_core::TpdfDither::default(),
             bytes_written: 0,
         }
     }
@@ -856,7 +901,14 @@ impl<W: Write> RawPcmSink<W> {
 
 impl<W: Write + Send> AudioSink for RawPcmSink<W> {
     fn write_chunk(&mut self, left: &[f32], right: &[f32]) -> anyhow::Result<()> {
-        self.bytes_written += write_wav_samples(&mut self.writer, left, right, self.bit_depth)?;
+        self.bytes_written += write_wav_samples(
+            &mut self.writer,
+            left,
+            right,
+            self.bit_depth,
+            self.dither_mode,
+            &mut self.dither,
+        )?;
         Ok(())
     }
 
@@ -870,16 +922,25 @@ fn create_sink(
     config: &WavExportConfig,
     effective_rate: u32,
 ) -> anyhow::Result<Box<dyn AudioSink>> {
+    let dither_mode = config
+        .dsp
+        .as_ref()
+        .map_or(modtrak_audio_core::DitherMode::Auto, |d| d.dither);
     let to_stdout = config.output == Path::new("-");
     if to_stdout {
         if config.stems {
             anyhow::bail!("--stems cannot be used with stdout output (-o -)");
         }
         return match config.resolved_format() {
-            ExportFormat::Raw16 => Ok(Box::new(RawPcmSink::new(io::stdout(), WavBitDepth::Pcm16))),
+            ExportFormat::Raw16 => Ok(Box::new(RawPcmSink::new(
+                io::stdout(),
+                WavBitDepth::Pcm16,
+                dither_mode,
+            ))),
             ExportFormat::Raw32f => Ok(Box::new(RawPcmSink::new(
                 io::stdout(),
                 WavBitDepth::Float32,
+                dither_mode,
             ))),
             other => anyhow::bail!(
                 "{} cannot stream to stdout (-o -); use --format raw16 or --format raw32f",
@@ -892,13 +953,19 @@ fn create_sink(
             &config.output,
             effective_rate,
             WavBitDepth::Pcm16,
+            dither_mode,
         )?)),
         ExportFormat::Wav32f => Ok(Box::new(WavSink::create(
             &config.output,
             effective_rate,
             WavBitDepth::Float32,
+            dither_mode,
         )?)),
-        ExportFormat::Flac => Ok(Box::new(FlacSink::create(&config.output, effective_rate)?)),
+        ExportFormat::Flac => Ok(Box::new(FlacSink::create(
+            &config.output,
+            effective_rate,
+            dither_mode,
+        )?)),
         ExportFormat::OggVorbis => Ok(Box::new(VorbisSink::create(
             &config.output,
             effective_rate,
@@ -911,10 +978,12 @@ fn create_sink(
         ExportFormat::Raw16 => Ok(Box::new(RawPcmSink::new(
             File::create(&config.output)?,
             WavBitDepth::Pcm16,
+            dither_mode,
         ))),
         ExportFormat::Raw32f => Ok(Box::new(RawPcmSink::new(
             File::create(&config.output)?,
             WavBitDepth::Float32,
+            dither_mode,
         ))),
     }
 }

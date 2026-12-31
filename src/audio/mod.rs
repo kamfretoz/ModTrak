@@ -134,6 +134,8 @@ pub fn inspect_audio_file(
                         samples: parsed.samples,
                         instruments: parsed.instruments,
                         subsongs: Vec::new(),
+                        channel_names: Vec::new(),
+                        pattern_names: Vec::new(),
                         patterns: parsed.patterns,
                         orders: parsed.orders,
                         extra: parsed.extra,

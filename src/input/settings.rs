@@ -381,6 +381,12 @@ pub fn reset_single_setting(app: &mut App, id: SettingId) {
             app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
             app.sync_live_mix();
         }
+        SettingId::DitherMode => {
+            app.tracker_dsp.dither = d.tracker_dsp.dither;
+            app.live_mix.dsp.dither = d.tracker_dsp.dither;
+            app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
+            app.sync_live_mix();
+        }
         SettingId::AmigaFilter => {
             app.tracker_dsp.amiga_filter = d.tracker_dsp.amiga_filter;
             app.live_mix.dsp.amiga_filter = d.tracker_dsp.amiga_filter;
@@ -410,6 +416,27 @@ pub fn reset_single_setting(app: &mut App, id: SettingId) {
             app.live_mix.dsp.loop_policy = d.tracker_dsp.loop_policy;
             app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
             app.sync_live_mix();
+        }
+        SettingId::LoopCount => {
+            app.tracker_dsp.loop_count = d.tracker_dsp.loop_count;
+            app.live_mix.dsp.loop_count = d.tracker_dsp.loop_count;
+            app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
+            app.sync_live_mix();
+        }
+        SettingId::FadeoutSecs => {
+            app.tracker_dsp.fadeout_secs = d.tracker_dsp.fadeout_secs;
+            app.live_mix.dsp.fadeout_secs = d.tracker_dsp.fadeout_secs;
+            app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
+            app.sync_live_mix();
+        }
+        SettingId::PatternHexRows => {
+            app.pattern_hex_rows = d.pattern_hex_rows;
+        }
+        SettingId::PatternRowsPerBeat => {
+            app.pattern_rows_per_beat = d.pattern_rows_per_beat;
+        }
+        SettingId::PatternRowsPerBar => {
+            app.pattern_rows_per_bar = d.pattern_rows_per_bar;
         }
         SettingId::MidiLoopPolicy => {
             app.midi_loop_policy = d.midi_loop_policy;
@@ -454,6 +481,10 @@ pub fn reset_single_setting(app: &mut App, id: SettingId) {
         }
         SettingId::MasterChorus => {
             app.master_dsp.chorus_mix = d.master_dsp.chorus_mix;
+            sync_master_dsp(app);
+        }
+        SettingId::MasterStereoSwap => {
+            app.master_dsp.stereo_swap = d.master_dsp.stereo_swap;
             sync_master_dsp(app);
         }
         SettingId::MidiEngine => {
@@ -650,6 +681,13 @@ pub fn apply_setting(app: &mut App, id: SettingId, forward: bool) {
             app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
             app.sync_live_mix();
         }
+        SettingId::DitherMode => {
+            let next = app.tracker_dsp.dither.step(forward);
+            app.tracker_dsp.dither = next;
+            app.live_mix.dsp.dither = next;
+            app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
+            app.sync_live_mix();
+        }
         SettingId::AmigaFilter => {
             let next = app.tracker_dsp.amiga_filter.step(forward);
             app.tracker_dsp.amiga_filter = next;
@@ -689,6 +727,56 @@ pub fn apply_setting(app: &mut App, id: SettingId, forward: bool) {
             app.live_mix.dsp.loop_policy = next;
             app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
             app.sync_live_mix();
+        }
+        SettingId::LoopCount => {
+            let cur = app.tracker_dsp.loop_count;
+            let next = if forward {
+                (cur + 1).min(10)
+            } else {
+                cur.saturating_sub(1).max(1)
+            };
+            app.tracker_dsp.loop_count = next;
+            app.live_mix.dsp.loop_count = next;
+            app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
+            app.sync_live_mix();
+        }
+        SettingId::FadeoutSecs => {
+            let cur = (app.tracker_dsp.fadeout_secs * 2.0).round() as i32;
+            let next = if forward {
+                (cur + 1).min(30)
+            } else {
+                (cur - 1).max(0)
+            };
+            let secs = next as f32 / 2.0;
+            app.tracker_dsp.fadeout_secs = secs;
+            app.live_mix.dsp.fadeout_secs = secs;
+            app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
+            app.sync_live_mix();
+        }
+        SettingId::PatternHexRows => {
+            app.pattern_hex_rows = !app.pattern_hex_rows;
+        }
+        SettingId::PatternRowsPerBeat => {
+            let cur = app.pattern_rows_per_beat;
+            let next = if forward {
+                (cur + 1).min(16)
+            } else {
+                cur.saturating_sub(1).max(1)
+            };
+            app.pattern_rows_per_beat = next;
+            if app.pattern_rows_per_bar < next {
+                app.pattern_rows_per_bar = next;
+            }
+        }
+        SettingId::PatternRowsPerBar => {
+            let cur = app.pattern_rows_per_bar;
+            let min_bar = app.pattern_rows_per_beat.max(1);
+            let next = if forward {
+                (cur + 4).min(64)
+            } else {
+                cur.saturating_sub(4).max(min_bar)
+            };
+            app.pattern_rows_per_bar = next;
         }
         SettingId::MidiLoopPolicy => {
             app.midi_loop_policy = app.midi_loop_policy.step(forward);
@@ -778,6 +866,10 @@ pub fn apply_setting(app: &mut App, id: SettingId, forward: bool) {
                 (pct - 5).max(0)
             };
             app.master_dsp.chorus_mix = next as f32 / 100.0;
+            sync_master_dsp(app);
+        }
+        SettingId::MasterStereoSwap => {
+            app.master_dsp.stereo_swap = !app.master_dsp.stereo_swap;
             sync_master_dsp(app);
         }
         SettingId::MidiEngine => {
@@ -1114,6 +1206,23 @@ pub(super) fn apply_setting_index(app: &mut App, id: SettingId, idx: usize) {
             if let Some(&v) = VALS.get(idx) {
                 app.tracker_dsp.interpolation = v;
                 app.live_mix.dsp.interpolation = v;
+                app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
+                app.sync_live_mix();
+            }
+        }
+        SettingId::StereoSeparation => {
+            const VALS: &[u16] = &[0, 50, 100, 150, 200];
+            if let Some(&v) = VALS.get(idx) {
+                app.tracker_dsp.stereo_separation = v;
+                app.live_mix.dsp.stereo_separation = v;
+                app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
+                app.sync_live_mix();
+            }
+        }
+        SettingId::DitherMode => {
+            if let Some(&v) = modtrak_audio_core::DitherMode::ALL.get(idx) {
+                app.tracker_dsp.dither = v;
+                app.live_mix.dsp.dither = v;
                 app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
                 app.sync_live_mix();
             }

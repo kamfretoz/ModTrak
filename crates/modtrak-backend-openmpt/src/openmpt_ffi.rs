@@ -113,6 +113,11 @@ unsafe extern "C" {
         ctl: *const c_char,
         value: c_int,
     ) -> c_int;
+    fn openmpt_module_ctl_set_integer(
+        mod_: *mut openmpt_module,
+        ctl: *const c_char,
+        value: i64,
+    ) -> c_int;
     fn openmpt_module_ctl_set_floatingpoint(
         mod_: *mut openmpt_module,
         ctl: *const c_char,
@@ -138,6 +143,8 @@ unsafe extern "C" {
     fn openmpt_module_get_current_row(mod_: *mut openmpt_module) -> i32;
     fn openmpt_module_get_current_playing_channels(mod_: *mut openmpt_module) -> i32;
     fn openmpt_module_get_current_channel_vu_mono(mod_: *mut openmpt_module, channel: i32) -> f32;
+    fn openmpt_module_get_current_channel_vu_left(mod_: *mut openmpt_module, channel: i32) -> f32;
+    fn openmpt_module_get_current_channel_vu_right(mod_: *mut openmpt_module, channel: i32) -> f32;
     fn openmpt_module_get_num_subsongs(mod_: *mut openmpt_module) -> i32;
     fn openmpt_module_get_num_channels(mod_: *mut openmpt_module) -> i32;
     fn openmpt_module_get_num_orders(mod_: *mut openmpt_module) -> i32;
@@ -145,6 +152,8 @@ unsafe extern "C" {
     fn openmpt_module_get_num_instruments(mod_: *mut openmpt_module) -> i32;
     fn openmpt_module_get_num_samples(mod_: *mut openmpt_module) -> i32;
     fn openmpt_module_get_subsong_name(mod_: *mut openmpt_module, index: i32) -> *const c_char;
+    fn openmpt_module_get_channel_name(mod_: *mut openmpt_module, index: i32) -> *const c_char;
+    fn openmpt_module_get_pattern_name(mod_: *mut openmpt_module, index: i32) -> *const c_char;
     fn openmpt_module_get_instrument_name(mod_: *mut openmpt_module, index: i32) -> *const c_char;
     fn openmpt_module_get_sample_name(mod_: *mut openmpt_module, index: i32) -> *const c_char;
     fn openmpt_module_get_order_pattern(mod_: *mut openmpt_module, order: i32) -> i32;
@@ -305,6 +314,11 @@ impl OpenMptModule {
         unsafe {
             openmpt_module_ctl_set_boolean(self.ptr.as_ptr(), ctl.as_ptr(), c_int::from(value)) != 0
         }
+    }
+
+    pub fn ctl_set_integer(&mut self, ctl: &CStr, value: i64) -> bool {
+        // SAFETY: `self.ptr` is valid and `ctl` is NUL-terminated.
+        unsafe { openmpt_module_ctl_set_integer(self.ptr.as_ptr(), ctl.as_ptr(), value) != 0 }
     }
 
     pub fn ctl_set_floatingpoint(&mut self, ctl: &CStr, value: f64) -> bool {
@@ -487,6 +501,16 @@ impl OpenMptModule {
         unsafe { openmpt_module_get_current_channel_vu_mono(self.ptr.as_ptr(), channel) }
     }
 
+    pub fn current_channel_vu_left(&mut self, channel: i32) -> f32 {
+        // SAFETY: `self.ptr` is valid.
+        unsafe { openmpt_module_get_current_channel_vu_left(self.ptr.as_ptr(), channel) }
+    }
+
+    pub fn current_channel_vu_right(&mut self, channel: i32) -> f32 {
+        // SAFETY: `self.ptr` is valid.
+        unsafe { openmpt_module_get_current_channel_vu_right(self.ptr.as_ptr(), channel) }
+    }
+
     pub fn num_subsongs(&mut self) -> i32 {
         // SAFETY: `self.ptr` is valid.
         unsafe { openmpt_module_get_num_subsongs(self.ptr.as_ptr()) }
@@ -520,6 +544,20 @@ impl OpenMptModule {
     pub fn subsong_name(&mut self, index: i32) -> String {
         // SAFETY: `self.ptr` is valid.
         let raw = unsafe { openmpt_module_get_subsong_name(self.ptr.as_ptr(), index) };
+        // SAFETY: `raw` is null or a libopenmpt-allocated string.
+        unsafe { take_string(raw) }
+    }
+
+    pub fn channel_name(&mut self, index: i32) -> String {
+        // SAFETY: `self.ptr` is valid.
+        let raw = unsafe { openmpt_module_get_channel_name(self.ptr.as_ptr(), index) };
+        // SAFETY: `raw` is null or a libopenmpt-allocated string.
+        unsafe { take_string(raw) }
+    }
+
+    pub fn pattern_name(&mut self, index: i32) -> String {
+        // SAFETY: `self.ptr` is valid.
+        let raw = unsafe { openmpt_module_get_pattern_name(self.ptr.as_ptr(), index) };
         // SAFETY: `raw` is null or a libopenmpt-allocated string.
         unsafe { take_string(raw) }
     }
