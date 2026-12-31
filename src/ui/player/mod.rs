@@ -16,16 +16,11 @@ use ratatui::{
     Frame,
     buffer::Buffer,
     layout::Rect,
-    style::{Color, Modifier, Style},
-    symbols,
-    widgets::{Block, Borders},
+    style::{Color, Style},
 };
 use tachyonfx::{Effect, EffectRenderer, fx};
 
-use super::{
-    ASCII_BORDER,
-    palette::{DIVIDER, ERROR, FOCUS, MUTED, PLAYING, SIGNAL_LOW, SURFACE, TEXT, WARNING},
-};
+use super::palette::{DIVIDER, ERROR, MUTED, PLAYING, SIGNAL_LOW, SURFACE, TEXT, WARNING};
 use crate::{
     analysis::analyzer::{Analyzer, BANDS, Levels, MinMax, RTA_BANDS},
     app::{LevelsMode, ScopeMode, SpectrumMode, VfdMode, Visual},
@@ -538,10 +533,6 @@ impl VisualState {
         Some(out)
     }
 
-    pub const fn mode(&self) -> Visual {
-        self.mode
-    }
-
     pub fn set_mode(&mut self, mode: Visual) {
         if self.mode != mode {
             let previous = self.mode;
@@ -729,75 +720,6 @@ impl VisualState {
                 }
             }
         }
-    }
-
-    pub fn render(
-        &mut self,
-        frame: &mut Frame<'_>,
-        area: Rect,
-        status: SignalStatus,
-        transport: Transport,
-        now: Instant,
-    ) {
-        if area.width == 0 || area.height == 0 {
-            return;
-        }
-        let border = area.width >= 20 && area.height >= 4;
-        let label = if self.frozen { " FROZEN" } else { "" };
-        let mode_label = if area.width < 30 {
-            match self.mode {
-                Visual::Vfd => "VFD",
-                Visual::Scope => "SCOPE",
-                Visual::Spectrum => "SPECTRUM",
-                Visual::OctaveRta => "RTA",
-                Visual::Spectrogram => "SPECTRO",
-                Visual::Levels => "LEVELS",
-                Visual::Goniometer => "GONIO",
-                Visual::NoteDots => "PITCH",
-                Visual::Keyboard => "KEYS",
-                Visual::Chromagram => "CHROMA",
-                Visual::AnalogVu => "VU",
-                Visual::Demoscene => "DEMO",
-                Visual::Dash => "DASH",
-            }
-        } else {
-            self.mode.label()
-        };
-        let block = Block::default()
-            .borders(if border { Borders::ALL } else { Borders::NONE })
-            .border_style(
-                Style::default()
-                    .fg(if self.ascii { Color::Reset } else { FOCUS })
-                    .add_modifier(Modifier::BOLD),
-            )
-            .title(format!(" {mode_label}{label} "));
-        let block = if self.ascii {
-            block.border_set(ASCII_BORDER)
-        } else {
-            block.border_set(symbols::border::ROUNDED)
-        };
-        let body = block.inner(area);
-        frame.render_widget(block, area);
-        if body.height == 0 {
-            return;
-        }
-        if status != SignalStatus::Playing {
-            self.clear_transitions();
-        }
-        let show_gauges = self.show_gauges && area.height >= 4;
-        if show_gauges {
-            let gauges = Rect {
-                y: body.bottom().saturating_sub(1),
-                height: 1,
-                ..body
-            };
-            spectrum::transport(frame.buffer_mut(), gauges, transport, self.ascii);
-        }
-        let plot = Rect {
-            height: body.height.saturating_sub(u16::from(show_gauges)),
-            ..body
-        };
-        self.render_active_plot(frame, plot, status, now, None);
     }
 
     pub(super) fn clear_transitions(&mut self) {

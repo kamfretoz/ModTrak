@@ -308,7 +308,6 @@ pub(in crate::ui) fn render<'a>(
                 extras: Some(&extras),
                 flags: TimelineStyle {
                     ascii: view.ascii_mode,
-                    focused: true,
                     reduced_motion: view.reduced_motion,
                     density: view.density,
                     hex_rows: view.hex_rows,

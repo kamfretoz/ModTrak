@@ -18,7 +18,7 @@ use thiserror::Error;
 
 use super::{
     ActiveEngine,
-    output::{Output, OutputError, OutputFormat, OutputStats, OutputStream, TapBlock, TapFrame},
+    output::{Output, OutputError, OutputStats, OutputStream, TapBlock, TapFrame},
     tracker::{LiveMixState, TrackerMetadata, TrackerPosition, TrackerRequest, TrackerViewport},
     worker::{self, Command, Mailbox, Notice, Replacement, Request, Shared, TrackerScopeBuf},
 };
@@ -79,13 +79,7 @@ pub struct Snapshot {
 
 #[derive(Debug)]
 pub enum Event {
-    Ready(Snapshot),
-    Position {
-        generation: Generation,
-        song_frame: u64,
-        position: TrackerPosition,
-        triggers: Option<RowTriggerSummary>,
-    },
+    Ready(Box<Snapshot>),
     Viewport(TrackerViewport),
     Bank {
         generation: Generation,
@@ -99,7 +93,7 @@ pub enum Event {
         total: u64,
     },
     Finished(DrainAck),
-    Stopped(Generation),
+    Stopped,
     Error {
         generation: Generation,
         error: PlaybackFailure,
@@ -171,10 +165,6 @@ fn spawn_stream_stop(
 }
 
 impl Controller {
-    pub fn open_with_buffer(preferred_frames: Option<u32>) -> Result<Self, PlaybackError> {
-        Self::open_with_device(preferred_frames, None)
-    }
-
     pub fn open_with_device(
         preferred_frames: Option<u32>,
         device_name: Option<String>,
@@ -264,9 +254,6 @@ impl Controller {
         }
     }
 
-    pub fn format(&self) -> Option<OutputFormat> {
-        self.stream.as_ref().map(|s| s.format)
-    }
     pub fn device_name(&self) -> Option<&str> {
         self.device_name.as_deref()
     }
@@ -376,25 +363,6 @@ impl Controller {
         self.replace(Replacement::Load(track), State::Loading, true)
     }
 
-    pub fn reload_at(
-        &mut self,
-        track: Track,
-        seek_seconds: f64,
-        play: bool,
-    ) -> Result<Generation, PlaybackError> {
-        self.snapshot.track = Some(track.clone());
-        self.snapshot.metadata = None;
-        self.snapshot.active_engine = None;
-        self.snapshot.duration = None;
-        self.snapshot.seconds = 0.0;
-        self.snapshot.song_frame = 0;
-        let generation = self.replace(Replacement::Load(track), State::Loading, play)?;
-        if seek_seconds > 0.0 && seek_seconds.is_finite() {
-            self.recovery_seek = Some(seek_seconds);
-        }
-        Ok(generation)
-    }
-
     pub fn hot_swap_engine(
         &mut self,
         track: Track,
@@ -437,18 +405,6 @@ impl Controller {
             State::Seeking,
             play,
         )
-    }
-    pub fn play(&mut self) -> Result<(), PlaybackError> {
-        if self.snapshot.track.is_none() {
-            return Err(PlaybackError::NoTrack);
-        }
-        if matches!(self.snapshot.state, State::Stopped) {
-            let track = self.snapshot.track.clone().ok_or(PlaybackError::NoTrack)?;
-            self.replace(Replacement::Load(track), State::Loading, true)?;
-        } else {
-            self.resume();
-        }
-        Ok(())
     }
     pub fn pause(&mut self) {
         self.desired_play = false;

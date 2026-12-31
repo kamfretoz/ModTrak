@@ -1,4 +1,4 @@
-use std::{sync::atomic::Ordering, time::Instant};
+use std::sync::atomic::Ordering;
 
 use ringbuf::{
     HeapCons, HeapProd,
@@ -87,15 +87,10 @@ pub struct Callback {
     control: OutputControl,
     generation: Generation,
     consumed: u64,
-    total_consumed: u64,
     device_frame: u64,
     underruns: u64,
     stale_items: u64,
-    invalid_samples: u64,
-    tap_drops: u64,
-    end_mismatches: u64,
     audible_seq: u64,
-    max_callback_us: u64,
     level: f32,
     smoothed_gain: f32,
     gain_step: f32,
@@ -158,15 +153,10 @@ impl Callback {
             generation: initial_gen,
             control,
             consumed: 0,
-            total_consumed: 0,
             device_frame: 0,
             underruns: 0,
             stale_items: 0,
-            invalid_samples: 0,
-            tap_drops: 0,
-            end_mismatches: 0,
             audible_seq: 0,
-            max_callback_us: 0,
             level: 0.0,
             smoothed_gain: initial_gain,
             gain_step: 1.0 / ramp_frames as f32,
@@ -194,7 +184,6 @@ impl Callback {
             promote_audio_thread(self.rate);
         }
 
-        let started = Instant::now();
         let channels = self.channels;
         let target_gain = self.control.gain();
         let mut budget = self.capacity;
@@ -250,8 +239,7 @@ impl Callback {
         }
 
         self.flush_tap_block();
-        let elapsed_us = started.elapsed().as_micros() as u64;
-        self.flush_stats(elapsed_us);
+        self.flush_stats();
     }
 
     #[inline]
@@ -317,8 +305,7 @@ impl Callback {
             }
             let take = (total_frames - frame_index).min(available).min(64);
             let src = &block.samples[cursor..cursor + take];
-            let invalid = output_simd::gain_sanitize_stereo(src, gain, &mut out[..take]);
-            self.invalid_samples += invalid;
+            let _ = output_simd::gain_sanitize_stereo(src, gain, &mut out[..take]);
 
             let dst_slice = &mut data[frame_index * 2..(frame_index + take) * 2];
             T::write_stereo_batch(&out[..take], dst_slice);
@@ -326,7 +313,6 @@ impl Callback {
 
             self.last = (out[take - 1][0], out[take - 1][1]);
             self.consumed = self.consumed.saturating_add(take as u64);
-            self.total_consumed = self.total_consumed.saturating_add(take as u64);
             self.publish_audible(
                 block
                     .start_song_frame
@@ -424,9 +410,7 @@ impl Callback {
         }
         let block = self.tap_block;
         self.tap_block.len = 0;
-        if self.tap.try_push(block).is_err() {
-            self.tap_drops += u64::from(block.len);
-        }
+        let _ = self.tap.try_push(block);
     }
 
     fn push_tap(&mut self, generation: Generation, left: f32, right: f32) {
@@ -474,11 +458,10 @@ impl Callback {
         }
     }
 
-    fn sanitize(&mut self, value: f32) -> f32 {
+    fn sanitize(&self, value: f32) -> f32 {
         if value.is_finite() {
             sanitize_sample(value)
         } else {
-            self.invalid_samples += 1;
             0.0
         }
     }
@@ -495,22 +478,10 @@ impl Callback {
         a.version.store(self.audible_seq, Ordering::Release);
     }
 
-    fn flush_stats(&mut self, last_us: u64) {
-        self.max_callback_us = self.max_callback_us.max(last_us);
+    fn flush_stats(&mut self) {
         let s = &self.control.shared.stats;
-        s.device_frames.store(self.device_frame, Ordering::Relaxed);
-        s.consumed_frames
-            .store(self.total_consumed, Ordering::Relaxed);
         s.underruns.store(self.underruns, Ordering::Relaxed);
         s.stale_items.store(self.stale_items, Ordering::Relaxed);
-        s.invalid_samples
-            .store(self.invalid_samples, Ordering::Relaxed);
-        s.tap_drops.store(self.tap_drops, Ordering::Relaxed);
-        s.end_mismatches
-            .store(self.end_mismatches, Ordering::Relaxed);
-        s.callback_last_us.store(last_us, Ordering::Relaxed);
-        s.callback_max_us
-            .store(self.max_callback_us, Ordering::Relaxed);
     }
 
     fn retry_ack(&mut self) {
@@ -532,7 +503,6 @@ impl Callback {
                 cursor += 1;
                 self.current_block = (cursor < usize::from(block.len)).then_some((block, cursor));
                 self.consumed = self.consumed.saturating_add(1);
-                self.total_consumed = self.total_consumed.saturating_add(1);
                 self.publish_audible(song_frame.saturating_add(1));
                 return Some((sample[0], sample[1]));
             }
@@ -554,7 +524,6 @@ impl Callback {
                         self.current_block = Some((block, 1));
                     }
                     self.consumed = self.consumed.saturating_add(1);
-                    self.total_consumed = self.total_consumed.saturating_add(1);
                     self.publish_audible(song_frame.saturating_add(1));
                     return Some((sample[0], sample[1]));
                 }
@@ -567,8 +536,6 @@ impl Callback {
                             consumed_frames: self.consumed,
                         });
                         self.retry_ack();
-                    } else {
-                        self.end_mismatches += 1;
                     }
                     return None;
                 }

@@ -325,17 +325,6 @@ pub fn mtime_to_secs(time: SystemTime) -> u64 {
         .unwrap_or(0)
 }
 
-pub fn source_covers_path(source: &LibrarySource, path: &Path) -> bool {
-    let Ok(Some(root)) = source.path.on_host(None) else {
-        return false;
-    };
-    if source.recursive {
-        path.starts_with(&root)
-    } else {
-        path.parent() == Some(root.as_path())
-    }
-}
-
 fn resolve_sources(sources: &[LibrarySource]) -> Vec<(PathBuf, bool)> {
     sources
         .iter()
@@ -707,12 +696,6 @@ impl LibraryIndex {
             }
         }
         true
-    }
-
-    pub fn upsert_batch(&mut self, batch: Vec<LibraryEntry>) {
-        if self.upsert_batch_deferred(batch) {
-            self.rebuild_filtered(true);
-        }
     }
 
     /// Prunes entries no longer covered by any active `LibrarySource` or missing from `seen_paths`.

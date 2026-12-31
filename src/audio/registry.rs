@@ -361,23 +361,6 @@ pub fn probe_tracker_bytes(
     probe_tracker_bytes_with_backend(bytes, sample_rate, max_frames, choice).map(|(_, n)| n)
 }
 
-pub fn open_soundfont_bytes(
-    sf_bytes: &[u8],
-    rate: u32,
-) -> Result<Box<dyn MidiSynth>, MidiSynthError> {
-    #[cfg(feature = "backend-soundfont")]
-    {
-        Ok(Box::new(
-            modtrak_backend_soundfont::SoundFontBackend::from_bytes(sf_bytes, rate)?,
-        ))
-    }
-    #[cfg(not(feature = "backend-soundfont"))]
-    {
-        let _ = (sf_bytes, rate);
-        Err(MidiSynthError::Unavailable("SoundFont not compiled"))
-    }
-}
-
 pub fn open_ymfmidi(
     config: YmfMidiConfig,
     rate: u32,

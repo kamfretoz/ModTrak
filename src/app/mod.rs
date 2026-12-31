@@ -661,58 +661,6 @@ impl Visual {
         Self::Demoscene,
     ];
 
-    pub const fn next(self) -> Self {
-        let mut i = 0;
-        while i < Self::ALL.len() {
-            if matches!(
-                (self, Self::ALL[i]),
-                (Self::Vfd, Self::Vfd)
-                    | (Self::Scope, Self::Scope)
-                    | (Self::Spectrum, Self::Spectrum)
-                    | (Self::OctaveRta, Self::OctaveRta)
-                    | (Self::Spectrogram, Self::Spectrogram)
-                    | (Self::Levels, Self::Levels)
-                    | (Self::Goniometer, Self::Goniometer)
-                    | (Self::NoteDots, Self::NoteDots)
-                    | (Self::Keyboard, Self::Keyboard)
-                    | (Self::Chromagram, Self::Chromagram)
-                    | (Self::AnalogVu, Self::AnalogVu)
-                    | (Self::Demoscene, Self::Demoscene)
-                    | (Self::Dash, Self::Dash)
-            ) {
-                return Self::ALL[(i + 1) % Self::ALL.len()];
-            }
-            i += 1;
-        }
-        Self::Scope
-    }
-
-    pub const fn prev(self) -> Self {
-        let mut i = 0;
-        while i < Self::ALL.len() {
-            if matches!(
-                (self, Self::ALL[i]),
-                (Self::Vfd, Self::Vfd)
-                    | (Self::Scope, Self::Scope)
-                    | (Self::Spectrum, Self::Spectrum)
-                    | (Self::OctaveRta, Self::OctaveRta)
-                    | (Self::Spectrogram, Self::Spectrogram)
-                    | (Self::Levels, Self::Levels)
-                    | (Self::Goniometer, Self::Goniometer)
-                    | (Self::NoteDots, Self::NoteDots)
-                    | (Self::Keyboard, Self::Keyboard)
-                    | (Self::Chromagram, Self::Chromagram)
-                    | (Self::AnalogVu, Self::AnalogVu)
-                    | (Self::Demoscene, Self::Demoscene)
-                    | (Self::Dash, Self::Dash)
-            ) {
-                return Self::ALL[(i + Self::ALL.len() - 1) % Self::ALL.len()];
-            }
-            i += 1;
-        }
-        Self::Scope
-    }
-
     pub const fn label(self) -> &'static str {
         match self {
             Self::Vfd => "VFD",
@@ -728,24 +676,6 @@ impl Visual {
             Self::AnalogVu => "Analog VU",
             Self::Demoscene => "Demoscene",
             Self::Dash => "Dashboard",
-        }
-    }
-
-    pub const fn short_label(self) -> &'static str {
-        match self {
-            Self::Vfd => "VFD",
-            Self::Scope => "Scope",
-            Self::Spectrum => "Spec",
-            Self::OctaveRta => "RTA",
-            Self::Spectrogram => "Spectro",
-            Self::Levels => "Lvl",
-            Self::Goniometer => "Gonio",
-            Self::NoteDots => "Pitch",
-            Self::Keyboard => "Keys",
-            Self::Chromagram => "Chroma",
-            Self::AnalogVu => "VU",
-            Self::Demoscene => "Demo",
-            Self::Dash => "Dash",
         }
     }
 }
@@ -2536,7 +2466,7 @@ mod playback;
 mod playback_tick;
 pub mod soundfont;
 pub mod timer;
-pub use patterns::{SubsongEntry, filter_subsong_entries};
+pub use patterns::filter_subsong_entries;
 pub use persistence::{LoadMode, PlaylistOp};
 
 #[derive(Debug, Clone, PartialEq, Default)]

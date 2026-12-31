@@ -56,7 +56,7 @@ pub(in crate::ui) use patterns::{frame as timeline_panel, inspector as timeline_
 pub(in crate::ui) use player::{deck as player_deck, transport, visualizer as visualizer_panel};
 pub(in crate::ui) use views::{files as browser, info as info_panel, playlists, soundfont};
 
-pub(in crate::ui) use chrome::{ASCII_BORDER, rounded_block_flags};
+pub(in crate::ui) use chrome::rounded_block_flags;
 pub(in crate::ui) use palette::{
     DIVIDER, ERROR, FOCUS, INFO, MUTED, PLAYING, SIGNAL_LOW, SURFACE, TEXT, WARNING,
 };

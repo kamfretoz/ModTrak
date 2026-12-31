@@ -1,6 +1,6 @@
 pub mod commands;
 
-use std::{ffi::OsString, path::PathBuf};
+use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
@@ -904,12 +904,4 @@ impl From<LaunchArgs> for StartupOptions {
 
 pub fn parse() -> Cli {
     Cli::parse()
-}
-
-pub fn try_parse_from<I, T>(itr: I) -> Result<Cli, clap::Error>
-where
-    I: IntoIterator<Item = T>,
-    T: Into<OsString> + Clone,
-{
-    Cli::try_parse_from(itr)
 }

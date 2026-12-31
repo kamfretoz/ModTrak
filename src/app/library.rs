@@ -79,7 +79,6 @@ impl App {
                 ScanEvent::CacheLoaded {
                     generation,
                     entries,
-                    pruned: _,
                 } if generation == current_gen => {
                     self.library.apply_loaded_cache(entries);
                     self.library.apply_user_data(&self.storage.track_user_data);

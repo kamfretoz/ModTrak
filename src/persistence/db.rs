@@ -24,23 +24,6 @@ use super::{
 
 pub const DATA_SCHEMA_VERSION: u32 = 3;
 pub const CACHE_SCHEMA_VERSION: u32 = 6;
-pub const SCHEMA_VERSION: u32 = DATA_SCHEMA_VERSION;
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct CachedSubsong {
-    pub idx: usize,
-    pub title: String,
-    pub duration_ms: Option<u64>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct CachedChipInfo {
-    pub chip_name: String,
-    pub clock_mode: String,
-    pub subsong_count: usize,
-    pub author: String,
-    pub copyright: String,
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackLoudness {
@@ -594,12 +577,6 @@ impl DataDb {
         )?))
     }
 
-    /// Atomically saves the current session queue inside a single transaction.
-    pub fn save_session(&mut self, queue: &LoadedQueue) -> Result<(), Error> {
-        let validated = ValidatedQueue::from_loaded(queue)?;
-        self.save_validated_session(&validated)
-    }
-
     pub(crate) fn save_validated_session(
         &mut self,
         validated: &ValidatedQueue,
@@ -792,18 +769,6 @@ impl DataDb {
         restore_queue(selected, current, &repeat, shuffle, rows)
     }
 
-    /// Saves a named playlist, rejecting overwrite unless `overwrite` is `true`.
-    pub fn save_playlist(
-        &mut self,
-        name: &str,
-        queue: &LoadedQueue,
-        overwrite: bool,
-    ) -> Result<(), Error> {
-        validate_playlist_name(name)?;
-        let validated = ValidatedQueue::from_loaded(queue)?;
-        self.save_validated_playlist(name, &validated, overwrite)
-    }
-
     pub(crate) fn save_validated_playlist(
         &mut self,
         name: &str,
@@ -979,30 +944,6 @@ impl DataDb {
                last_played_secs = excluded.last_played_secs,
                play_count = track_user_data.play_count + 1",
             params![path_bytes, secs],
-        )?;
-        Ok(())
-    }
-
-    /// Sets comma-separated user `#tags` for a track.
-    pub fn set_track_tags(&mut self, path: &Path, tags: &str) -> Result<(), Error> {
-        let path_bytes = encode_host_path(path);
-        self.conn.execute(
-            "INSERT INTO track_user_data (path_bytes, favorite, last_played_secs, tags)
-             VALUES (?1, 0, 0, ?2)
-             ON CONFLICT(path_bytes) DO UPDATE SET tags = excluded.tags",
-            params![path_bytes, tags.trim()],
-        )?;
-        Ok(())
-    }
-
-    /// Saves or updates a named smart playlist query (e.g. `fmt:xm fav:yes`).
-    pub fn save_smart_playlist(&mut self, name: &str, query: &str) -> Result<(), Error> {
-        validate_playlist_name(name)?;
-        self.conn.execute(
-            "INSERT INTO smart_playlists (name, query, updated_at)
-             VALUES (?1, ?2, ?3)
-             ON CONFLICT(name) DO UPDATE SET query = excluded.query, updated_at = excluded.updated_at",
-            params![name, query.trim(), unix_now_secs()],
         )?;
         Ok(())
     }
@@ -1482,97 +1423,6 @@ impl CacheDb {
             ],
         )?;
         Ok(())
-    }
-
-    pub fn upsert_chip_info(&mut self, path: &Path, info: &CachedChipInfo) -> Result<(), Error> {
-        let np = NativePath::from_path(path);
-        let subsong_count = i64::try_from(info.subsong_count).unwrap_or(1);
-        self.conn.execute(
-            "INSERT INTO chip_info (path_bytes, chip_name, clock_mode, subsong_count, author, copyright)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT(path_bytes) DO UPDATE SET
-               chip_name = excluded.chip_name,
-               clock_mode = excluded.clock_mode,
-               subsong_count = excluded.subsong_count,
-               author = excluded.author,
-               copyright = excluded.copyright",
-            rusqlite::params![
-                np.encoding_bytes(),
-                info.chip_name,
-                info.clock_mode,
-                subsong_count,
-                info.author,
-                info.copyright,
-            ],
-        )?;
-        Ok(())
-    }
-
-    pub fn get_chip_info(&self, path: &Path) -> Result<Option<CachedChipInfo>, Error> {
-        let np = NativePath::from_path(path);
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT chip_name, clock_mode, subsong_count, author, copyright
-             FROM chip_info
-             WHERE path_bytes = ?1",
-        )?;
-        let mut rows = stmt.query([np.encoding_bytes()])?;
-        let Some(row) = rows.next()? else {
-            return Ok(None);
-        };
-        let subsong_count = usize::try_from(row.get::<_, i64>(2)?.max(1)).unwrap_or(1);
-        Ok(Some(CachedChipInfo {
-            chip_name: row.get(0)?,
-            clock_mode: row.get(1)?,
-            subsong_count,
-            author: row.get(3)?,
-            copyright: row.get(4)?,
-        }))
-    }
-
-    pub fn upsert_subsongs(
-        &mut self,
-        path: &Path,
-        subsongs: &[CachedSubsong],
-    ) -> Result<(), Error> {
-        let np = NativePath::from_path(path);
-        let tx = self.conn.transaction()?;
-        tx.execute(
-            "DELETE FROM subsongs WHERE path_bytes = ?1",
-            [np.encoding_bytes()],
-        )?;
-        {
-            let mut stmt = tx.prepare_cached(
-                "INSERT INTO subsongs (path_bytes, idx, title, duration_ms)
-                 VALUES (?1, ?2, ?3, ?4)",
-            )?;
-            for sub in subsongs {
-                let idx = i64::try_from(sub.idx).unwrap_or(0);
-                let dur = sub.duration_ms.and_then(|d| i64::try_from(d).ok());
-                stmt.execute(rusqlite::params![np.encoding_bytes(), idx, sub.title, dur])?;
-            }
-        }
-        tx.commit()?;
-        Ok(())
-    }
-
-    pub fn get_subsongs(&self, path: &Path) -> Result<Vec<CachedSubsong>, Error> {
-        let np = NativePath::from_path(path);
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT idx, title, duration_ms FROM subsongs WHERE path_bytes = ?1 ORDER BY idx ASC",
-        )?;
-        let mut rows = stmt.query([np.encoding_bytes()])?;
-        let mut out = Vec::new();
-        while let Some(row) = rows.next()? {
-            let idx = usize::try_from(row.get::<_, i64>(0)?.max(0)).unwrap_or(0);
-            let title: String = row.get(1)?;
-            let duration_ms: Option<i64> = row.get(2)?;
-            out.push(CachedSubsong {
-                idx,
-                title,
-                duration_ms: duration_ms.and_then(|d| u64::try_from(d).ok()),
-            });
-        }
-        Ok(out)
     }
 }
 

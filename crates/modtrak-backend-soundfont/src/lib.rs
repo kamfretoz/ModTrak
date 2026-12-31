@@ -73,10 +73,6 @@ pub fn validate_soundfont_bytes(bytes: &[u8]) -> Result<SoundFontInfo, MidiSynth
 #[derive(Clone)]
 pub struct SoundFontHandle(Arc<SoundFont>);
 
-pub fn load_soundfont_handle(bytes: &[u8]) -> Result<SoundFontHandle, MidiSynthError> {
-    load_soundfont(bytes).map(SoundFontHandle)
-}
-
 /// Construct, use, and drop on the same playback worker thread.
 pub struct SoundFontBackend {
     synth: Synthesizer,
@@ -119,19 +115,6 @@ impl SoundFontBackend {
             scratch_r: Vec::new(),
             _owner_thread: PhantomData,
         })
-    }
-
-    pub fn from_stack(fonts: Vec<SoundFontHandle>, rate: u32) -> Result<Self, MidiSynthError> {
-        let mut iter = fonts.into_iter();
-        let primary = iter
-            .next()
-            .ok_or_else(|| MidiSynthError::SoundFont("empty SoundFont stack".to_owned()))?;
-        let mut backend = Self::from_font(primary, rate)?;
-        for extra in iter {
-            let synth = Self::build_synth(&extra.0, rate)?;
-            backend.fallback_synths.push((extra.0, synth));
-        }
-        Ok(backend)
     }
 
     pub fn add_fallback_bytes(&mut self, bytes: &[u8]) -> Result<(), MidiSynthError> {

@@ -1,5 +1,106 @@
 #![cfg_attr(debug_assertions, deny(warnings))]
 
+mod analysis;
+mod app;
+mod audio;
+mod cli;
+mod concurrency;
+mod files;
+mod input;
+mod keymap;
+mod library;
+mod persistence;
+mod platform;
+mod queue;
+mod ui;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Generation(pub u64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct EntryId(pub u64);
+
+pub const PCM_BLOCK_FRAMES: usize = 256;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Frame {
+    pub generation: Generation,
+    pub song_frame: u64,
+    pub left: f32,
+    pub right: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PcmBlock {
+    pub generation: Generation,
+    pub start_song_frame: u64,
+    pub len: u16,
+    pub samples: [[f32; 2]; PCM_BLOCK_FRAMES],
+}
+
+impl PcmBlock {
+    pub const fn empty(generation: Generation, start_song_frame: u64) -> Self {
+        Self {
+            generation,
+            start_song_frame,
+            len: 0,
+            samples: [[0.0; 2]; PCM_BLOCK_FRAMES],
+        }
+    }
+
+    pub fn single(frame: Frame) -> Self {
+        let mut block = Self::empty(frame.generation, frame.song_frame);
+        block.len = 1;
+        block.samples[0] = [frame.left, frame.right];
+        block
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct End {
+    pub generation: Generation,
+    pub end_sequence: u64,
+    pub total_frames: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[allow(clippy::large_enum_variant)]
+pub enum PcmChunk {
+    Block(PcmBlock),
+    End(End),
+}
+
+impl PcmChunk {
+    pub fn single_frame(generation: Generation, song_frame: u64, left: f32, right: f32) -> Self {
+        Self::Block(PcmBlock::single(Frame {
+            generation,
+            song_frame,
+            left,
+            right,
+        }))
+    }
+
+    pub const fn end(generation: Generation, total_frames: u64, end_sequence: u64) -> Self {
+        Self::End(End {
+            generation,
+            end_sequence,
+            total_frames,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DrainAck {
+    pub generation: Generation,
+    pub end_sequence: u64,
+    pub consumed_frames: u64,
+}
+
+/// Panic-free `Duration` from seconds: NaN, infinite, negative, or overflowing input yields zero.
+pub fn secs_to_duration(secs: f64) -> std::time::Duration {
+    std::time::Duration::try_from_secs_f64(secs).unwrap_or_default()
+}
+
 use std::{
     env,
     io::{self, IsTerminal, Stdout},
@@ -15,13 +116,12 @@ use crossterm::{
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
-use modtrak::{
+use crate::{
     app::App,
     audio::tracker::Tracker,
-    cli::{self, StartupOptions},
+    cli::StartupOptions,
     files::Browser,
     input::{handle_key, handle_mouse, handle_paste},
-    ui,
 };
 
 use ratatui::{Terminal, layout::Rect};
@@ -424,7 +524,7 @@ fn run_shell(options: StartupOptions) -> anyhow::Result<()> {
         }
         anyhow::bail!("modtrak needs a terminal; use --help or --probe without one");
     }
-    modtrak::platform::logging::init();
+    crate::platform::logging::init();
     log::info!("ModTrak TUI session started");
     #[cfg(unix)]
     if let Ok(dev_null) = std::fs::OpenOptions::new().write(true).open("/dev/null") {
@@ -479,12 +579,12 @@ fn run_shell(options: StartupOptions) -> anyhow::Result<()> {
         && (!in_multiplexer
             || matches!(
                 app.graphics,
-                modtrak::persistence::GraphicsProtocol::Kitty
-                    | modtrak::persistence::GraphicsProtocol::Sixel
-                    | modtrak::persistence::GraphicsProtocol::ITerm2
+                crate::persistence::GraphicsProtocol::Kitty
+                    | crate::persistence::GraphicsProtocol::Sixel
+                    | crate::persistence::GraphicsProtocol::ITerm2
             ));
     let probe_graphics =
-        can_probe_kitty && app.graphics != modtrak::persistence::GraphicsProtocol::Off;
+        can_probe_kitty && app.graphics != crate::persistence::GraphicsProtocol::Off;
     #[cfg(windows)]
     {
         if can_probe_vt {
@@ -638,9 +738,9 @@ fn run_shell(options: StartupOptions) -> anyhow::Result<()> {
             || app.controller.as_ref().is_some_and(|c| {
                 matches!(
                     c.state(),
-                    modtrak::audio::State::Playing
-                        | modtrak::audio::State::Loading
-                        | modtrak::audio::State::Seeking
+                    crate::audio::State::Playing
+                        | crate::audio::State::Loading
+                        | crate::audio::State::Seeking
                 )
             });
         let effective_interval = pacer.effective_interval(app.animating_allowed());
@@ -836,11 +936,11 @@ fn run_shell(options: StartupOptions) -> anyhow::Result<()> {
 fn main() -> anyhow::Result<()> {
     let parsed = cli::parse();
     if let Some(path) = parsed.probe {
-        let bytes = modtrak::audio::read::read_bounded_regular(&path, 64 * 1024 * 1024)?;
+        let bytes = crate::audio::read::read_bounded_regular(&path, 64 * 1024 * 1024)?;
         let frames = Tracker::probe_memory(&bytes, 48_000, 1024)?;
         println!(
             "{} decoded {frames} stereo frames at 48000 Hz",
-            modtrak::audio::TrackerEngineChoice::default().label()
+            crate::audio::TrackerEngineChoice::default().label()
         );
     } else if let Some(command) = parsed.command {
         cli::commands::execute(command)?;

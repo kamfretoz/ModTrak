@@ -121,14 +121,6 @@ impl HardwareMidiSynth {
             ))
         }
     }
-
-    pub fn from_sink(
-        sink: Box<dyn HardwareMidiSink>,
-        sample_rate: u32,
-    ) -> Result<Self, MidiSynthError> {
-        validate_midi_sample_rate(sample_rate)?;
-        Ok(Self { sink })
-    }
 }
 
 impl MidiSynth for HardwareMidiSynth {

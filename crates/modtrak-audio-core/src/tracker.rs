@@ -252,10 +252,6 @@ impl LiveMixState {
         }
     }
 
-    pub fn is_channel_soloed(&self, ch: usize) -> bool {
-        ch < MAX_TRACKER_CHANNELS && (self.solo_mask & (1_u64 << ch)) != 0
-    }
-
     pub fn toggle_mute(&mut self, ch: usize) {
         if ch < MAX_TRACKER_CHANNELS {
             self.channels[ch].muted = !self.channels[ch].muted;

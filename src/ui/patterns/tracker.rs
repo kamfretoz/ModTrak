@@ -3091,7 +3091,8 @@ fn render_stereo_vu(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::tracker::{OrderRef, OrderRow, TrackerRequest};
+    use crate::audio::tracker::{OrderRow, TrackerRequest};
+    use modtrak_audio_core::tracker::OrderRef;
 
     fn fake_viewport(
         order: usize,

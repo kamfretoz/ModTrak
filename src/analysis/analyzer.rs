@@ -79,11 +79,6 @@ impl Analyzer {
         })
     }
 
-    /// Feed a post-gain stereo tap record on the UI thread, never in the audio callback.
-    pub fn ingest(&mut self, generation: u64, device_frame: u64, stereo: [f32; 2]) {
-        self.ingest_batch(generation, device_frame, &[stereo]);
-    }
-
     /// Feed a contiguous post-gain stereo tap batch on the UI thread.
     pub fn ingest_batch(&mut self, generation: u64, first_device_frame: u64, samples: &[[f32; 2]]) {
         if samples.is_empty() {

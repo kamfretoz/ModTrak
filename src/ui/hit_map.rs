@@ -91,7 +91,6 @@ pub struct TimelineHit {
 
 #[derive(Debug, Clone, Default)]
 pub struct HelpHit {
-    pub body: Rect,
     pub total_lines: usize,
     pub viewport_height: usize,
     pub section_offsets: Vec<usize>,
@@ -100,7 +99,6 @@ pub struct HelpHit {
 #[derive(Debug, Clone, Default)]
 pub struct LogsHit {
     pub tabs: Vec<(Rect, usize)>,
-    pub body: Rect,
 }
 
 #[derive(Debug, Clone, Default)]

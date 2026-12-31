@@ -116,22 +116,6 @@ pub enum WavBitDepth {
     Float32,
 }
 
-impl WavBitDepth {
-    pub const fn next(self) -> Self {
-        match self {
-            Self::Pcm16 => Self::Float32,
-            Self::Float32 => Self::Pcm16,
-        }
-    }
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Pcm16 => "16-bit PCM",
-            Self::Float32 => "32-bit float",
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct WavExportConfig {
     pub input: PathBuf,
@@ -589,10 +573,6 @@ pub fn export_wav(
         let _ = fs::remove_file(&config.output);
     }
     result
-}
-
-pub fn rip_module_samples(input: &Path, output_dir: &Path) -> anyhow::Result<Vec<PathBuf>> {
-    rip_module_samples_with_sfz(input, output_dir, false)
 }
 
 pub fn rip_module_samples_with_sfz(
@@ -1416,7 +1396,6 @@ pub fn export_playlist_mixtape(
 pub struct LiveRecorder {
     tx: std::sync::mpsc::SyncSender<Vec<[f32; 2]>>,
     handle: Option<std::thread::JoinHandle<io::Result<u64>>>,
-    path: PathBuf,
 }
 
 impl LiveRecorder {
@@ -1459,7 +1438,6 @@ impl LiveRecorder {
         Ok(Self {
             tx,
             handle: Some(handle),
-            path,
         })
     }
 
@@ -1473,10 +1451,6 @@ impl LiveRecorder {
             buf.push([l, r]);
         }
         let _ = self.tx.try_send(buf);
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.path
     }
 
     pub fn finish(mut self) -> io::Result<u64> {

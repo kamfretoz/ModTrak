@@ -12,16 +12,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub use db::{
-    CACHE_SCHEMA_VERSION, CacheDb, CachedChipInfo, CachedSubsong, DATA_SCHEMA_VERSION, DataDb,
-    SCHEMA_VERSION, TrackBookmark, TrackLoopRegion, TrackLoudness,
-};
-pub use path::{Encoding, NativePath, Platform};
+pub use db::{CacheDb, DataDb, TrackBookmark, TrackLoopRegion, TrackLoudness};
+pub use path::{Encoding, NativePath};
 pub use settings::{
     CustomPalette, DashPane, DeckCenterChoice, DeckPanelPolicy, DeckScopeMode, FormatProfile,
     GraphicsProtocol, GraphicsQuality, KeymapMode, LibrarySource, LoadedQueue, MidiCcBinding,
-    MidiCcTarget, RepeatChoice, Settings, StartupTabChoice, Theme, TrackOverrides,
-    TrackerLayoutChoice, TransportSize, UiDensity, VisualChoice, VisualCycle, VisualCycleOrder,
+    MidiCcTarget, Settings, StartupTabChoice, Theme, TrackOverrides, TrackerLayoutChoice,
+    TransportSize, UiDensity, VisualCycle, VisualCycleOrder,
 };
 
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -174,22 +171,6 @@ pub fn load_settings(path: &Path) -> Result<Settings, Error> {
     Ok(settings)
 }
 
-pub fn load_session(db_path: &Path) -> Result<LoadedQueue, Error> {
-    if !db::check_target_regular_or_missing(db_path)? {
-        return Err(Error::Io(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "session database not found",
-        )));
-    }
-    let db = DataDb::open(db_path)?;
-    db.load_session()?.ok_or_else(|| {
-        Error::Io(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "session not saved",
-        ))
-    })
-}
-
 pub fn load_playlist(data_dir: &Path, name: &str) -> Result<LoadedQueue, Error> {
     validate_playlist_name(name)?;
     let db_path = data_db_path(data_dir);
@@ -210,12 +191,6 @@ pub fn save_settings(path: &Path, settings: &Settings) -> Result<(), Error> {
         load_settings(path)?;
     }
     save_document(path, &toml::to_string(&settings)?, true)
-}
-
-pub fn save_session(db_path: &Path, queue: &LoadedQueue) -> Result<(), Error> {
-    let validated = db::ValidatedQueue::from_loaded(queue)?;
-    let mut db = DataDb::open(db_path)?;
-    db.save_validated_session(&validated)
 }
 
 pub fn save_playlist(

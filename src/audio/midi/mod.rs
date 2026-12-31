@@ -12,7 +12,7 @@ use std::{
 
 use midly::MidiMessage;
 pub use modtrak_audio_core::{
-    MidiBackendId, MidiEngineChoice,
+    MidiBackendId,
     midi::{MidiMessageData, MidiSynth, MidiSynthError, SoundFontInfo, YmfMidiConfig},
 };
 use thiserror::Error;
@@ -363,24 +363,9 @@ pub struct MidiPlayback {
 }
 
 impl MidiPlayback {
-    pub fn validate_bank(path: &Path) -> Result<(), MidiError> {
-        Self::validate_bank_info(path).map(|_| ())
-    }
-
     pub fn validate_bank_info(path: &Path) -> Result<SoundFontInfo, MidiError> {
         let bytes = read::read_bounded_regular(path, BANK_LIMIT)?;
         registry::validate_soundfont_bytes(&bytes).map_err(Into::into)
-    }
-
-    /// Open selected MIDI and SoundFont paths via SoundFont synth on the calling playback worker.
-    pub fn open(midi_path: &Path, bank_path: &Path, rate: u32) -> Result<Self, MidiError> {
-        Self::open_with_spec(
-            midi_path,
-            &MidiSynthSpec::SoundFont {
-                bank_path: bank_path.to_path_buf(),
-            },
-            rate,
-        )
     }
 
     /// Open selected MIDI path using SoundFont, ymfmidi OPL3, or Hardware MIDI on the calling playback worker.
@@ -501,10 +486,6 @@ impl MidiPlayback {
 
     pub const fn position_frames(&self) -> u64 {
         self.position_frames
-    }
-
-    pub const fn loop_points(&self) -> Option<MidiLoopPoints> {
-        self.loop_points
     }
 
     pub fn set_repeat_one(&mut self, repeat_one: bool) {

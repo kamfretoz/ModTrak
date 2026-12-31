@@ -899,6 +899,7 @@ pub fn probe_kitty_support(skip_shm: bool) -> KittySupport {
     parse_probe_response(&response)
 }
 
+#[cfg(any(windows, test))]
 fn parse_ascii_u16(bytes: &[u8]) -> Option<u16> {
     if bytes.is_empty() {
         return None;
@@ -920,6 +921,7 @@ fn parse_ascii_u16(bytes: &[u8]) -> Option<u16> {
 /// and returns `(width, height)` when both dimensions are non-zero.
 ///
 /// Used with `kind = 6` (`CSI 16t` cell pixel size) and `kind = 4` (`CSI 14t` text area pixels).
+#[cfg(any(windows, test))]
 pub fn parse_csi_t_response(buf: &[u8], kind: u8) -> Option<(u16, u16)> {
     let mut idx = 0usize;
     while idx + 2 < buf.len() {
@@ -949,6 +951,7 @@ pub fn parse_csi_t_response(buf: &[u8], kind: u8) -> Option<(u16, u16)> {
 }
 
 /// Builds a `CellPixelSize` from `CSI 16t` (`6;H;W`) and/or `CSI 14t` (`4;H;W`) responses.
+#[cfg(any(windows, test))]
 pub fn parse_cell_pixel_size(buf: &[u8], cols: u16, rows: u16) -> Option<CellPixelSize> {
     let cell = parse_csi_t_response(buf, 6);
     let win = parse_csi_t_response(buf, 4);
@@ -988,6 +991,7 @@ pub fn parse_cell_pixel_size(buf: &[u8], cols: u16, rows: u16) -> Option<CellPix
 }
 
 /// Parses an `XTVERSION` DCS reply (`\x1bP>|<text>\x1b\\`).
+#[cfg(any(windows, test))]
 pub fn parse_xtversion(buf: &[u8]) -> Option<&str> {
     const PREFIX: &[u8] = b"\x1bP>|";
     let start = buf.windows(PREFIX.len()).position(|w| w == PREFIX)? + PREFIX.len();
@@ -999,6 +1003,7 @@ pub fn parse_xtversion(buf: &[u8]) -> Option<&str> {
         .filter(|s| !s.is_empty())
 }
 
+#[cfg(any(windows, test))]
 fn windows_terminal_hint(
     xtversion: Option<&str>,
     term_program: Option<&str>,
@@ -1032,6 +1037,7 @@ fn windows_terminal_hint(
 /// Direct Kitty APC ACKs win first (for fixed ConPTY/non-ConPTY hosts). When ConPTY drops
 /// inbound APC ACKs (`microsoft/terminal#20952`), falls back to `XTVERSION` / `TERM_PROGRAM`
 /// hints for known Kitty/iTerm2 hosts, then DA1 Sixel (`;4;`), then iTerm2 `TERM_PROGRAM`.
+#[cfg(any(windows, test))]
 pub fn parse_windows_probe_with_term(buf: &[u8], term_program: Option<&str>) -> KittySupport {
     let has_zlib = buf.windows(12).any(|w| w == b"\x1b_Gi=33;OK\x1b\\");
     if has_zlib {

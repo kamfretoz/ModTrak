@@ -5,10 +5,9 @@ use std::{marker::PhantomData, path::Path, rc::Rc, sync::Arc};
 pub use modtrak_audio_core::{
     CHUNK_FRAMES, TrackerBackendId, TrackerEngineChoice,
     tracker::{
-        CHANNEL_SCOPE_SAMPLES, ChannelMixOverride, ChannelTelemetry, LiveMixState,
-        MAX_TRACKER_CHANNELS, OrderRef, OrderRow, RowTrigger, RowTriggerSummary, SampleDetail,
-        TrackerBackend, TrackerBackendError, TrackerCursor, TrackerMetadata, TrackerPosition,
-        TrackerRequest, TrackerViewport,
+        CHANNEL_SCOPE_SAMPLES, ChannelTelemetry, LiveMixState, MAX_TRACKER_CHANNELS, OrderRow,
+        RowTriggerSummary, SampleDetail, TrackerBackend, TrackerBackendError, TrackerCursor,
+        TrackerMetadata, TrackerPosition, TrackerRequest, TrackerViewport,
     },
 };
 use thiserror::Error;
@@ -90,10 +89,6 @@ impl Tracker {
         registry::probe_tracker_bytes(bytes, sample_rate, max_frames, engine).map_err(Into::into)
     }
 
-    pub fn load(path: &Path, sample_rate: u32) -> Result<Self, TrackerError> {
-        Self::load_with_engine(path, sample_rate, TrackerEngineChoice::default())
-    }
-
     pub fn read_module_bytes(path: &Path) -> Result<Arc<[u8]>, TrackerError> {
         let bytes = read::read_bounded_regular(path, MAX_FILE_BYTES)?;
         Ok(Arc::from(bytes))
@@ -127,18 +122,6 @@ impl Tracker {
                 }
             }
         };
-        Ok(Self {
-            backend,
-            _owner_thread: PhantomData,
-        })
-    }
-
-    pub fn from_bytes(
-        bytes: &[u8],
-        sample_rate: u32,
-        backend_id: TrackerBackendId,
-    ) -> Result<Self, TrackerError> {
-        let backend = registry::open_tracker_bytes(bytes, sample_rate, backend_id)?;
         Ok(Self {
             backend,
             _owner_thread: PhantomData,

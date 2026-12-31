@@ -154,7 +154,7 @@ pub fn project_xy_scope(
 }
 
 pub mod scalar {
-    use super::{MinMax, sanitize_sample};
+    use super::sanitize_sample;
 
     pub fn minmax_stereo(src: &[[f32; 2]], acc: ([f32; 2], [f32; 2])) -> ([f32; 2], [f32; 2]) {
         let (mut min, mut max) = acc;
@@ -165,10 +165,6 @@ pub mod scalar {
             }
         }
         (min, max)
-    }
-
-    pub fn minmax_columns(front: &[[f32; 2]], back: &[[f32; 2]], count: usize) -> Vec<MinMax> {
-        super::minmax_columns(front, back, count)
     }
 
     pub fn sanitize_and_meter(
@@ -187,10 +183,6 @@ pub mod scalar {
                 clipping[channel] |= stereo[channel].is_finite() && stereo[channel].abs() >= 1.0;
             }
         }
-    }
-
-    pub fn power_to_db_64(power: &[f32; 64], scale: f32, dst: &mut [f32; 64]) {
-        super::power_to_db_64(power, scale, dst);
     }
 
     pub fn project_xy_scope(

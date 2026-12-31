@@ -220,22 +220,6 @@ impl ChipVoiceTelemetry {
             _ => None,
         }
     }
-
-    pub const fn role_badge(&self) -> &'static str {
-        match self.variant {
-            ChipVoiceVariant::Generic => "CH",
-            ChipVoiceVariant::Sid { .. } => "SID",
-            ChipVoiceVariant::Pulse { sweep: true } => "PLS+S",
-            ChipVoiceVariant::Pulse { sweep: false } => "PULSE",
-            ChipVoiceVariant::Triangle => "TRI",
-            ChipVoiceVariant::Noise => "NOISE",
-            ChipVoiceVariant::Dpcm => "DPCM",
-            ChipVoiceVariant::Wave => "WAVE",
-            ChipVoiceVariant::Sawtooth => "SAW",
-            ChipVoiceVariant::Fm { .. } => "FM",
-            ChipVoiceVariant::Pcm { .. } => "PCM",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

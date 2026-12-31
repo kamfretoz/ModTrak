@@ -60,16 +60,6 @@ pub fn stabilize_scope_window_into(
     target_len
 }
 
-/// Correlation + rising zero-crossing trigger stabilizer for per-channel oscilloscopes.
-///
-/// Given a 256-sample mono window (oldest -> newest), removes DC offset and selects a
-/// phase-aligned sub-window of length `window_len` (`<= 224`) so periodic waveforms lock steadily.
-pub fn stabilize_scope_window(samples: &[f32; 256], window_len: usize) -> Vec<f32> {
-    let mut out = [0.0_f32; 224];
-    let len = stabilize_scope_window_into(samples, window_len, &mut out);
-    out[..len].to_vec()
-}
-
 /// Render a mono waveform slice into a compact Braille or ASCII row (`width` columns x `height` rows).
 pub fn render_mini_scope(
     frame: &mut ratatui::Frame<'_>,

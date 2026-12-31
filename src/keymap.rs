@@ -13,10 +13,6 @@ pub enum KeyContext {
     Playback,
     Visualizer,
     Patterns,
-    Library,
-    Queue,
-    Playlists,
-    Settings,
 }
 
 impl KeyContext {
@@ -26,10 +22,6 @@ impl KeyContext {
             Self::Playback => "Playback",
             Self::Visualizer => "Visualizer",
             Self::Patterns => "Patterns",
-            Self::Library => "Files / Library",
-            Self::Queue => "Queue",
-            Self::Playlists => "Playlists",
-            Self::Settings => "Settings",
         }
     }
 }

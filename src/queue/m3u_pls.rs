@@ -27,20 +27,6 @@ impl ExternalPlaylistFormat {
             None
         }
     }
-
-    pub const fn extension(self) -> &'static str {
-        match self {
-            Self::M3u8 => "m3u8",
-            Self::Pls => "pls",
-        }
-    }
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::M3u8 => "M3U8",
-            Self::Pls => "PLS",
-        }
-    }
 }
 
 pub fn is_playlist_extension(path: &Path) -> bool {

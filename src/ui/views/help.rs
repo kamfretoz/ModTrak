@@ -762,7 +762,6 @@ pub(in crate::ui) fn render(frame: &mut Frame<'_>, app: &mut App, main: Rect, sc
     }
 
     app.hit_map.help = Some(HelpHit {
-        body: content_area,
         total_lines,
         viewport_height,
         section_offsets: doc.section_offsets,

@@ -93,7 +93,7 @@ impl Controller {
                         } else {
                             State::Paused
                         };
-                        events.push(Event::Ready(self.current()));
+                        events.push(Event::Ready(Box::new(self.current())));
                         if let Some(seconds) = self.recovery_seek.take() {
                             let _ = self.seek(seconds);
                         }
@@ -118,12 +118,6 @@ impl Controller {
                     }
                     self.positions
                         .push_back((song_frame, position, effective_triggers));
-                    events.push(Event::Position {
-                        generation,
-                        song_frame,
-                        position,
-                        triggers: effective_triggers,
-                    });
                 }
                 Notice::Viewport(view) if view.generation == self.snapshot.generation.0 => {
                     events.push(Event::Viewport(view))
@@ -156,7 +150,7 @@ impl Controller {
                 Notice::Stopped(generation)
                     if generation == self.snapshot.generation && fault.is_none() =>
                 {
-                    events.push(Event::Stopped(generation))
+                    events.push(Event::Stopped)
                 }
                 Notice::Error(generation, message)
                     if generation == self.snapshot.generation && fault.is_none() =>
@@ -197,7 +191,7 @@ impl Controller {
             events.retain(|event| {
                 !matches!(
                     event,
-                    Event::Ready(_) | Event::Finished(_) | Event::Stopped(_)
+                    Event::Ready(_) | Event::Finished(_) | Event::Stopped
                 )
             });
             self.apply_output_fault(kind, events);

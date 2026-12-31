@@ -103,15 +103,8 @@ struct AudibleLine {
 
 #[derive(Default)]
 struct StatsLine {
-    device_frames: AtomicU64,
-    consumed_frames: AtomicU64,
     underruns: AtomicU64,
     stale_items: AtomicU64,
-    invalid_samples: AtomicU64,
-    tap_drops: AtomicU64,
-    end_mismatches: AtomicU64,
-    callback_last_us: AtomicU64,
-    callback_max_us: AtomicU64,
 }
 
 #[derive(Default)]
@@ -130,16 +123,9 @@ struct SharedControl {
 
 #[derive(Debug, Clone, Copy)]
 pub struct OutputStats {
-    pub device_frames: u64,
-    pub consumed_frames: u64,
     pub underruns: u64,
     pub stale_items: u64,
-    pub invalid_samples: u64,
-    pub tap_drops: u64,
-    pub end_mismatches: u64,
     pub xruns: u64,
-    pub callback_last_us: u64,
-    pub callback_max_us: u64,
     pub fault: Option<cpal::ErrorKind>,
 }
 
@@ -243,16 +229,9 @@ impl OutputControl {
     pub fn stats(&self) -> OutputStats {
         let s = &self.shared.stats;
         OutputStats {
-            device_frames: s.device_frames.load(Ordering::Relaxed),
-            consumed_frames: s.consumed_frames.load(Ordering::Relaxed),
             underruns: s.underruns.load(Ordering::Relaxed),
             stale_items: s.stale_items.load(Ordering::Relaxed),
-            invalid_samples: s.invalid_samples.load(Ordering::Relaxed),
-            tap_drops: s.tap_drops.load(Ordering::Relaxed),
-            end_mismatches: s.end_mismatches.load(Ordering::Relaxed),
             xruns: self.shared.lifecycle.xruns.load(Ordering::Relaxed),
-            callback_last_us: s.callback_last_us.load(Ordering::Relaxed),
-            callback_max_us: s.callback_max_us.load(Ordering::Relaxed),
             fault: decode_fault(self.shared.ctrl.fault.load(Ordering::Relaxed)),
         }
     }
@@ -293,14 +272,6 @@ pub type SplitOutput = (
 );
 
 impl Output {
-    /// Opens the default device; the returned producer never waits when the queue is full.
-    pub fn open_with_buffer(
-        generation: Generation,
-        preferred_frames: Option<u32>,
-    ) -> Result<Self, OutputError> {
-        Self::open_device(generation, preferred_frames, None)
-    }
-
     /// Opens a named output device (or the default device when `device_name` is `None`).
     pub fn open_device(
         generation: Generation,

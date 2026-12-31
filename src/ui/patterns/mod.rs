@@ -18,20 +18,13 @@ use modtrak_audio_core::chip::ChipTelemetry;
 use ratatui::{
     Frame,
     layout::Rect,
-    style::{Color, Modifier, Style},
-    symbols,
-    widgets::{Block, Borders},
+    style::{Color, Style},
 };
 
-use super::{
-    ASCII_BORDER,
-    palette::{DIVIDER, FOCUS, INFO, MUTED, PLAYING, PLAYING_ROW, SURFACE, TEXT, WARNING},
-};
+use super::palette::{DIVIDER, FOCUS, INFO, MUTED, PLAYING, PLAYING_ROW, TEXT, WARNING};
 use crate::audio::midi::score::midi::MidiTimeline;
 use crate::audio::tracker::CHANNEL_SCOPE_SAMPLES;
-pub use crate::audio::tracker::{
-    OrderRef, OrderRow, TrackerCursor, TrackerRequest, TrackerViewport,
-};
+pub use crate::audio::tracker::{TrackerCursor, TrackerRequest, TrackerViewport};
 
 pub(super) const PITCHES: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
@@ -102,15 +95,6 @@ impl TrackerLayout {
             Self::Detailed => &[0, 1, 2, 3],
         }
     }
-
-    /// Minimum column width that fits the layout's fields without clipping.
-    pub const fn min_width(self) -> u16 {
-        match self {
-            Self::Compact => 9,
-            Self::Standard => 13,
-            Self::Detailed => 17,
-        }
-    }
 }
 
 /// Generation-matched, callback-consumed next song frame (never decoder lookahead).
@@ -141,7 +125,6 @@ pub enum TimelineSource<'a> {
 #[derive(Clone, Copy)]
 pub struct TimelineStyle {
     pub ascii: bool,
-    pub focused: bool,
     pub reduced_motion: bool,
     pub density: crate::persistence::UiDensity,
     pub hex_rows: bool,
@@ -153,7 +136,6 @@ impl Default for TimelineStyle {
     fn default() -> Self {
         Self {
             ascii: false,
-            focused: false,
             reduced_motion: false,
             density: crate::persistence::UiDensity::Normal,
             hex_rows: false,
@@ -230,14 +212,6 @@ impl MidiSubView {
             Self::Matrix => Self::Roll,
         }
     }
-
-    pub const fn title(self) -> &'static str {
-        match self {
-            Self::Roll => " MIDI ROLL (key-held) ",
-            Self::Notes => " MIDI NOTES (key-held) ",
-            Self::Matrix => " MIDI CC & BANK MATRIX ",
-        }
-    }
 }
 
 pub struct TimelineState {
@@ -297,10 +271,6 @@ pub struct TimelineState {
 }
 
 impl TimelineState {
-    pub fn notes_table(&self) -> bool {
-        self.midi_subview == MidiSubView::Notes
-    }
-
     pub fn midi_scrollable(&self) -> bool {
         matches!(self.midi_subview, MidiSubView::Notes | MidiSubView::Matrix)
     }
@@ -600,63 +570,6 @@ impl TimelineState {
             channels,
             globals: grid_width >= 70,
         }
-    }
-
-    /// Caller dispatches contextual keys; rendering consumes immutable cached metadata only.
-    pub fn render(
-        &mut self,
-        frame: &mut Frame<'_>,
-        area: Rect,
-        source: TimelineSource<'_>,
-        audible: Option<AudiblePosition>,
-        flags: TimelineStyle,
-    ) {
-        if area.width == 0 || area.height == 0 {
-            return;
-        }
-        let border = area.width >= 20 && area.height >= 4;
-        let title = match &source {
-            TimelineSource::Midi { .. } => self.midi_subview.title(),
-            TimelineSource::Tracker(_) => " TRACKER SEQUENCE ",
-            TimelineSource::Chip(_) => " CHIP VOICES & REGISTERS ",
-            TimelineSource::Unavailable => " TIMELINE ",
-        };
-        let block = Block::default()
-            .borders(if border { Borders::ALL } else { Borders::NONE })
-            .title(if border { title } else { "" })
-            .border_style(
-                Style::default()
-                    .fg(ink(
-                        if flags.focused { FOCUS } else { DIVIDER },
-                        flags.ascii,
-                    ))
-                    .add_modifier(if flags.focused {
-                        Modifier::BOLD
-                    } else {
-                        Modifier::empty()
-                    }),
-            );
-        let block = if flags.ascii {
-            block.border_set(ASCII_BORDER)
-        } else {
-            block.border_set(symbols::border::ROUNDED)
-        };
-        let inner = block.inner(area);
-        frame.render_widget(
-            block.style(Style::default().bg(ink(SURFACE, flags.ascii))),
-            area,
-        );
-        self.render_inner_with_extras(
-            frame,
-            inner,
-            TimelineRenderParams {
-                source,
-                audible,
-                extras: None,
-                flags,
-                gfx: None,
-            },
-        );
     }
 
     pub(crate) fn render_inner_with_extras<'a, 'g>(

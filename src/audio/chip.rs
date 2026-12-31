@@ -225,17 +225,6 @@ impl ChipPlayback {
         }
     }
 
-    pub fn position_seconds(&self) -> f64 {
-        #[cfg(feature = "backend-chip")]
-        {
-            self.inner.position_seconds()
-        }
-        #[cfg(not(feature = "backend-chip"))]
-        {
-            0.0
-        }
-    }
-
     pub fn duration_seconds(&self) -> Option<f64> {
         #[cfg(feature = "backend-chip")]
         {

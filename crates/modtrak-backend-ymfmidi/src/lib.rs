@@ -69,24 +69,6 @@ fn bank_bytes(bank_id: u16) -> &'static [u8] {
         .1
 }
 
-pub fn validate_opl_bank_bytes(bytes: &[u8]) -> Result<(), MidiSynthError> {
-    if bytes.is_empty() {
-        return Err(MidiSynthError::Synthesizer(
-            "OPL patch bank file is empty".to_owned(),
-        ));
-    }
-    // SAFETY: `bytes` is a valid non-empty slice for the duration of the call.
-    let raw = unsafe { modtrak_ymfmidi_create(44_100, 1, bytes.as_ptr(), bytes.len()) };
-    if raw.is_null() {
-        return Err(MidiSynthError::Synthesizer(
-            "unsupported or malformed OPL patch bank (.wopl/.op2/.ad/.opl/.tmb)".to_owned(),
-        ));
-    }
-    // SAFETY: `raw` is non-null and owned by this validation call.
-    unsafe { modtrak_ymfmidi_destroy(raw) };
-    Ok(())
-}
-
 /// Construct, use, and drop on the same playback worker thread.
 pub struct YmfMidiBackend {
     ptr: NonNull<ModtrakYmfMidi>,

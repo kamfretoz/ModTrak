@@ -16,8 +16,6 @@ use modtrak_audio_core::{
     },
 };
 
-/// Whether OpenMPT was compiled statically with `MODTRAK_PATCH` per-channel PCM taps.
-pub const SUPPORTS_PER_CHANNEL_PCM: bool = cfg!(modtrak_openmpt_scopes);
 use openmpt_ffi::{
     COMMAND_INSTRUMENT, COMMAND_NOTE, OpenMptModule, RENDER_INTERPOLATIONFILTER_LENGTH,
     RENDER_STEREOSEPARATION_PERCENT, RENDER_VOLUMERAMPING_STRENGTH,

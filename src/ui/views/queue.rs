@@ -4,14 +4,14 @@ use ratatui::{
     Frame,
     layout::{Constraint, Rect},
     style::{Color, Modifier, Style},
-    widgets::{Borders, Cell as TableCell, Row, Table, TableState},
+    widgets::{Cell as TableCell, Row, Table, TableState},
 };
 
 use crate::ui::{
-    chrome::{ink_flag, rounded_block_flags},
+    chrome::ink_flag,
     filter_bar::{self, FilterBarSpec},
     hit_map::{FilterBarHit, FilterOwner, ListHit},
-    palette::{DIVIDER, FOCUS, INFO, MUTED, PLAYING, SELECTED_ROW, SURFACE, TEXT, WARNING},
+    palette::{FOCUS, INFO, MUTED, PLAYING, SELECTED_ROW, TEXT, WARNING},
     text::{format_ext, format_mmss, safe_text, short_parent_dir},
 };
 use crate::{
@@ -40,56 +40,6 @@ pub(in crate::ui) struct QueueViewOptions<'a> {
     pub search_active: bool,
     pub dragging: Option<EntryId>,
     pub playing_glyph: char,
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn render_status(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    queue: &Queue,
-    focused: bool,
-    ascii: bool,
-    active: bool,
-    added: Option<EntryId>,
-    current_duration: Option<std::time::Duration>,
-) {
-    if area.width == 0 || area.height == 0 {
-        return;
-    }
-    let windowed = area.width >= 40 && area.height >= 8;
-    let inner = if windowed {
-        let border_color = if focused { FOCUS } else { DIVIDER };
-        let block = rounded_block_flags(ascii, Borders::ALL, border_color, focused)
-            .title(format!(" Queue ({}) ", queue.entries().len()));
-        let inner = block.inner(area);
-        frame.render_widget(
-            block.style(if ascii {
-                Style::default()
-            } else {
-                Style::default().bg(SURFACE)
-            }),
-            area,
-        );
-        inner
-    } else {
-        area
-    };
-    let opts = QueueViewOptions {
-        active,
-        paused: false,
-        added,
-        current_duration,
-        ascii,
-        plain: ascii,
-        windowed,
-        scrolloff: crate::ui::scroll::SCROLLOFF_MAX,
-        density: UiDensity::Normal,
-        query: "",
-        search_active: false,
-        dragging: None,
-        playing_glyph: '▸',
-    };
-    let _ = render_inner(frame, inner, queue, &opts, None);
 }
 
 pub(in crate::ui) fn render_inner(

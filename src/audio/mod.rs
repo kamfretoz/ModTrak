@@ -14,11 +14,8 @@ mod worker;
 use std::path::Path;
 
 pub use modtrak_audio_core::{
-    ActiveEngine, BackendCapabilities, ChipBackendId, MidiBackendId, MidiEngineChoice,
-    TrackerBackendId, TrackerEngineChoice,
-    chip::{ChipMetadata, ChipTelemetry, ChipVoiceTelemetry},
-    format_info,
-    tracker::TrackerMetadata,
+    ActiveEngine, MidiBackendId, MidiEngineChoice, TrackerBackendId, TrackerEngineChoice,
+    chip::ChipMetadata, format_info, tracker::TrackerMetadata,
 };
 pub use transport::{
     Controller, Event, PlaybackError, PlaybackFailure, RowTriggerSummary, Snapshot, State, Track,

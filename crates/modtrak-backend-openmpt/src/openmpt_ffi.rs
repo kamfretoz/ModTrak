@@ -59,8 +59,6 @@ struct openmpt_module_ext_interface_interactive2 {
     get_note_finetune: Option<unsafe extern "C" fn(*mut openmpt_module_ext, i32) -> f64>,
 }
 
-#[expect(dead_code)]
-pub const RENDER_MASTERGAIN_MILLIBEL: c_int = 1;
 pub const RENDER_STEREOSEPARATION_PERCENT: c_int = 2;
 pub const RENDER_INTERPOLATIONFILTER_LENGTH: c_int = 3;
 pub const RENDER_VOLUMERAMPING_STRENGTH: c_int = 4;

@@ -296,10 +296,7 @@ pub(in crate::ui) fn render(frame: &mut Frame<'_>, app: &mut App, main: Rect) {
         height: bottom_y.saturating_sub(next_y),
         ..inner
     };
-    app.hit_map.logs = Some(LogsHit {
-        tabs: tab_hits,
-        body,
-    });
+    app.hit_map.logs = Some(LogsHit { tabs: tab_hits });
     if body.height == 0 {
         return;
     }

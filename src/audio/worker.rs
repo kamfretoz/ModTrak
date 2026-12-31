@@ -77,32 +77,6 @@ pub enum Track {
 }
 
 impl Track {
-    pub fn tracker(path: PathBuf) -> Self {
-        Self::Tracker {
-            path,
-            engine: TrackerEngineChoice::default(),
-        }
-    }
-
-    pub fn midi(path: PathBuf, bank: PathBuf) -> Self {
-        Self::Midi {
-            path,
-            engine: MidiEngineChoice::Auto,
-            bank: Some(bank),
-            opl_bank: 0,
-            custom_opl_bank: None,
-            midi_out_port: None,
-        }
-    }
-
-    pub fn chip(path: PathBuf, duration_override_ms: Option<u64>) -> Self {
-        Self::Chip {
-            path,
-            duration_override_ms,
-            sid_silence_timeout_secs: None,
-        }
-    }
-
     pub fn path(&self) -> &Path {
         match self {
             Self::Tracker { path, .. } | Self::Midi { path, .. } | Self::Chip { path, .. } => path,

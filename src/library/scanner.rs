@@ -53,7 +53,6 @@ pub enum ScanEvent {
     CacheLoaded {
         generation: u64,
         entries: Vec<LibraryEntry>,
-        pruned: bool,
     },
     Progress {
         generation: u64,
@@ -235,18 +234,14 @@ fn scanner_loop(
                 let (known, missing_sid_durations) = if let Some(db) = db.as_deref_mut() {
                     match db.load_entries() {
                         Ok(mut entries) => {
-                            let pruned = if !sources.is_empty() {
-                                let changed = crate::library::prune_entries_for_sources(
+                            if !sources.is_empty()
+                                && crate::library::prune_entries_for_sources(
                                     &mut entries,
                                     &sources,
-                                );
-                                if changed {
-                                    let _ = db.prune_uncovered(&sources);
-                                }
-                                changed
-                            } else {
-                                false
-                            };
+                                )
+                            {
+                                let _ = db.prune_uncovered(&sources);
+                            }
                             let known: HashMap<PathBuf, (u64, u64)> = entries
                                 .iter()
                                 .map(|e| (e.path.clone(), (e.size, e.mtime_secs)))
@@ -266,7 +261,6 @@ fn scanner_loop(
                                 let _ = evt_tx.send(ScanEvent::CacheLoaded {
                                     generation,
                                     entries,
-                                    pruned,
                                 });
                             }
                             (known, missing_sid_durations)

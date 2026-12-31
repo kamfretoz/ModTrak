@@ -20,9 +20,8 @@ use super::super::{
     kitty::{GraphicPlacement, PixelTarget},
     palette::{spectro_lut, spectro_lut_rgb, theme_colors},
     pixel_canvas::{PixelCanvas, Rgba},
-    text::format_mmss,
 };
-use super::{MUTED, PLAYING, SIGNAL_LOW, TEXT, Transport, cell, intensity, warning};
+use super::{MUTED, PLAYING, SIGNAL_LOW, TEXT, cell, intensity, warning};
 
 #[path = "levels.rs"]
 mod level_view;
@@ -1505,89 +1504,6 @@ pub(super) fn note_dots_tracker(
             }
         }
     }
-}
-
-pub(super) fn transport(buf: &mut Buffer, area: Rect, transport: Transport, ascii: bool) {
-    if area.width == 0 || area.height == 0 {
-        return;
-    }
-    let total = transport.total.filter(|total| !total.is_zero());
-    let volume = (transport.volume.clamp(0.0, 1.0) * 100.0).round() as u32;
-    let prefix = format!(
-        "{} / {} ",
-        format_mmss(transport.elapsed),
-        total.map_or_else(|| "--:--".to_owned(), format_mmss)
-    );
-    let volume_width = if area.width >= 60 {
-        8
-    } else if area.width >= 35 {
-        3
-    } else {
-        0
-    };
-    let volume_bar = if volume_width == 0 {
-        String::new()
-    } else {
-        format!(
-            " [{}]",
-            (0..volume_width)
-                .map(
-                    |i| if (i + 1) * 100 <= usize::try_from(volume).unwrap_or(0) * volume_width {
-                        '#'
-                    } else {
-                        '-'
-                    }
-                )
-                .collect::<String>()
-        )
-    };
-    let suffix = format!(
-        " Vol{volume_bar} {:3}%{}",
-        volume,
-        if transport.muted { " MUTE" } else { "" }
-    );
-    let reserved = prefix.len() + suffix.len();
-    if usize::from(area.width) <= reserved + 2 {
-        let compact = format!(
-            "{}/{} {}{}%",
-            format_mmss(transport.elapsed),
-            total.map_or_else(|| "--:--".to_owned(), format_mmss),
-            if transport.muted { "M" } else { "V" },
-            volume
-        );
-        label(buf, area, 0, 0, &compact, TEXT, ascii);
-        return;
-    }
-    if total.is_none() {
-        label(buf, area, 0, 0, &format!("{prefix}{suffix}"), TEXT, ascii);
-        return;
-    }
-    label(buf, area, 0, 0, &prefix, TEXT, ascii);
-    let width = usize::from(area.width) - reserved - 2;
-    let ratio =
-        total.map(|total| (transport.elapsed.as_secs_f64() / total.as_secs_f64()).clamp(0.0, 1.0));
-    let bar = format!(
-        "[{}]",
-        (0..width)
-            .map(
-                |i| if ratio.is_some_and(|r| (i + 1) as f64 / width as f64 <= r) {
-                    '='
-                } else {
-                    '-'
-                }
-            )
-            .collect::<String>()
-    );
-    label(buf, area, prefix.len() as u16, 0, &bar, PLAYING, ascii);
-    label(
-        buf,
-        area,
-        (prefix.len() + bar.len()) as u16,
-        0,
-        &suffix,
-        TEXT,
-        ascii,
-    );
 }
 
 pub(super) fn midi_histogram_bins(

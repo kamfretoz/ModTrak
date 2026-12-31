@@ -322,7 +322,7 @@ impl App {
                         self.execute(action, false);
                     }
                 }
-                Event::Stopped(_) => {}
+                Event::Stopped => {}
                 Event::Viewport(view)
                     if Some(view.generation) == self.generation.map(|generation| generation.0) =>
                 {
@@ -353,7 +353,6 @@ impl App {
                     self.message = format!("Seeking... {pct}%");
                 }
                 Event::Ready(_)
-                | Event::Position { .. }
                 | Event::Viewport(_)
                 | Event::Bank { .. }
                 | Event::Seeking { .. }
