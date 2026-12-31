@@ -324,6 +324,7 @@ fn render_inner(
                 owner: FilterOwner::Soundfont,
                 ascii: app.ascii_mode,
                 plain,
+                placeholder: None,
             },
             3,
         );

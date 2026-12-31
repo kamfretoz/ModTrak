@@ -108,6 +108,7 @@ pub(in crate::ui) fn render_body(
             owner: FilterOwner::Files,
             ascii: app.ascii_mode,
             plain,
+            placeholder: None,
         },
     );
 

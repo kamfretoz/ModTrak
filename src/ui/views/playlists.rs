@@ -156,6 +156,7 @@ pub(in crate::ui) fn render_body(
             owner: FilterOwner::Playlists,
             ascii: app.ascii_mode,
             plain,
+            placeholder: None,
         },
         2,
     );

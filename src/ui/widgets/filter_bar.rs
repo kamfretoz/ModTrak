@@ -24,6 +24,7 @@ pub(in crate::ui) struct FilterBarSpec<'a> {
     pub owner: FilterOwner,
     pub ascii: bool,
     pub plain: bool,
+    pub placeholder: Option<&'a str>,
 }
 
 pub(in crate::ui) fn render_if_visible(
@@ -160,6 +161,19 @@ pub(in crate::ui) fn render(
     ];
     if !cursor.is_empty() {
         spans.push(Span::styled(cursor, cursor_style));
+    }
+    if spec.active
+        && spec.query.is_empty()
+        && let Some(hint) = spec.placeholder
+    {
+        let rem = left_budget.saturating_sub(prompt_w + cursor_w + 1);
+        if rem >= 8 {
+            let clipped = crate::ui::clip_ellipsis(hint, rem, spec.ascii);
+            spans.push(Span::styled(
+                format!(" {clipped}"),
+                bg_style.fg(ink(MUTED)),
+            ));
+        }
     }
 
     let left_rect = Rect {

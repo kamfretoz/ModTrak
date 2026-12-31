@@ -131,6 +131,7 @@ pub(in crate::ui) fn render_inner(
             owner: FilterOwner::Queue,
             ascii: opts.ascii,
             plain: opts.plain,
+            placeholder: None,
         },
         2,
     );

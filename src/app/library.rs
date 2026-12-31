@@ -557,6 +557,120 @@ impl App {
         let path = entry.path.clone();
         self.append_file(path, false)
     }
+
+    pub fn play_next_library_selected(&mut self) {
+        let Some(entry) = self.library.selected_entry() else {
+            return;
+        };
+        let path = entry.path.clone();
+        let title = if entry.title.trim().is_empty() {
+            entry.file_name.clone()
+        } else {
+            entry.title.trim().to_owned()
+        };
+        let duration = entry.duration;
+
+        if !self.allow_queue_duplicates
+            && let Some(existing_id) = self
+                .queue
+                .entries()
+                .iter()
+                .find(|e| e.path == path)
+                .map(|e| e.id)
+        {
+            if self.queue.current() == Some(existing_id) {
+                self.set_notice("Already playing");
+            } else if self.queue.move_after_current(existing_id).is_some() {
+                self.queue_ui.center_on_next_draw.set(true);
+                self.set_notice("Moved to play next");
+            } else {
+                self.set_notice("Already queued next");
+            }
+            return;
+        }
+
+        match self.queue.append(path, title, duration) {
+            Ok(id) => {
+                if self.queue.current().is_some() {
+                    let _ = self.queue.move_after_current(id);
+                }
+                self.queue_ui.center_on_next_draw.set(true);
+                self.set_notice("Queued next");
+            }
+            Err(error) => {
+                log::warn!("Failed to queue next track: {error}");
+                self.message = format!("! ERROR {error}");
+            }
+        }
+    }
+
+    pub fn enqueue_all_library_filtered(&mut self) {
+        const MAX_BATCH: usize = 500;
+        let total_filtered = self.library.filtered_len();
+        if total_filtered == 0 {
+            return;
+        }
+        let existing: std::collections::HashSet<PathBuf> = if self.allow_queue_duplicates {
+            std::collections::HashSet::new()
+        } else {
+            self.queue
+                .entries()
+                .iter()
+                .map(|e| e.path.clone())
+                .collect()
+        };
+        let batch: Vec<(PathBuf, String, Option<std::time::Duration>)> = self
+            .library
+            .filtered_indices()
+            .iter()
+            .take(MAX_BATCH)
+            .filter_map(|&idx| self.library.entries().get(idx))
+            .filter(|e| self.allow_queue_duplicates || !existing.contains(&e.path))
+            .map(|e| {
+                let title = if e.title.trim().is_empty() {
+                    e.file_name.clone()
+                } else {
+                    e.title.trim().to_owned()
+                };
+                (e.path.clone(), title, e.duration)
+            })
+            .collect();
+
+        if batch.is_empty() {
+            self.set_notice("All matching tracks already in queue");
+            return;
+        }
+        let mut added = 0_usize;
+        for (path, title, duration) in batch {
+            match self.queue.append(path, title, duration) {
+                Ok(_) => added += 1,
+                Err(error) => {
+                    log::warn!("Failed to batch-enqueue track: {error}");
+                    self.message = format!("! ERROR {error}");
+                    break;
+                }
+            }
+        }
+        if added > 0 {
+            if total_filtered > MAX_BATCH {
+                self.set_notice(format!("Queued {added} of {total_filtered} tracks (batch cap {MAX_BATCH})"));
+            } else if added == 1 {
+                self.set_notice("Queued 1 track");
+            } else {
+                self.set_notice(format!("Queued {added} tracks"));
+            }
+        }
+    }
+
+    pub fn reveal_library_selected_in_files(&mut self) {
+        let Some(path) = self.library.selected_entry().map(|e| e.path.clone()) else {
+            return;
+        };
+        if let Some(browser) = &mut self.browser {
+            browser.reveal(path);
+            self.set_library_source(super::SplitSource::Files, false);
+        }
+    }
 }
 
 pub(super) fn resolve_library_dir_input(

@@ -9,7 +9,51 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use crate::{files::SortOrder, persistence::LibrarySource};
+use crate::persistence::LibrarySource;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LibrarySort {
+    #[default]
+    NameAsc,
+    NameDesc,
+    Format,
+    Duration,
+    Channels,
+}
+
+impl LibrarySort {
+    pub const fn next(self) -> Self {
+        match self {
+            Self::NameAsc => Self::NameDesc,
+            Self::NameDesc => Self::Format,
+            Self::Format => Self::Duration,
+            Self::Duration => Self::Channels,
+            Self::Channels => Self::NameAsc,
+        }
+    }
+
+    pub const fn label(self, ascii: bool) -> &'static str {
+        match self {
+            Self::NameAsc => {
+                if ascii {
+                    "A-Z"
+                } else {
+                    "A→Z"
+                }
+            }
+            Self::NameDesc => {
+                if ascii {
+                    "Z-A"
+                } else {
+                    "Z→A"
+                }
+            }
+            Self::Format => "FMT",
+            Self::Duration => "TIME",
+            Self::Channels => "CH",
+        }
+    }
+}
 
 pub const MAX_LIBRARY_ENTRIES: usize = 200_000;
 
@@ -199,6 +243,13 @@ pub fn canonical_format_tag(raw_format: &str, path: &Path) -> Cow<'static, str> 
             (&["creative music"], "CMF"),
             (&["reality adlib"], "RAD"),
             (&["symmod"], "SYM"),
+            (&["zsm", "commander x16", "vera"], "ZSM"),
+            (&["furnace"], "FUR"),
+            (&["atari sap", "sap ("], "SAP"),
+            (&["pc engine", "turbografx"], "HES"),
+            (&["zxay", "ay/ym", "ay-3-8910", "pro tracker 3"], "AY"),
+            (&["doom mus", "dmx mus"], "MUS"),
+            (&["extended midi", "xmidi"], "XMI"),
         ];
         for (needles, tag) in RULES {
             if needles.iter().any(|needle| lower.contains(needle)) {
@@ -209,6 +260,13 @@ pub fn canonical_format_tag(raw_format: &str, path: &Path) -> Cow<'static, str> 
             "mid" | "midi" | "smf" | "rmi" => return Cow::Borrowed("MIDI"),
             "vgz" | "vgm" => return Cow::Borrowed("VGM"),
             "gbs" => return Cow::Borrowed("GBS"),
+            "zsm" => return Cow::Borrowed("ZSM"),
+            "fur" => return Cow::Borrowed("FUR"),
+            "sap" => return Cow::Borrowed("SAP"),
+            "hes" => return Cow::Borrowed("HES"),
+            "ay" | "pt3" | "vtx" | "psg" | "ym" => return Cow::Borrowed("AY"),
+            "mus" => return Cow::Borrowed("MUS"),
+            "xmi" => return Cow::Borrowed("XMI"),
             _ => {}
         }
         if trimmed.len() <= 6 && !trimmed.contains(char::is_whitespace) {
@@ -333,7 +391,7 @@ pub struct LibraryIndex {
     filter_snapshot: Option<String>,
     pub group: LibraryGroup,
     pub format_filter: Option<String>,
-    pub sort: SortOrder,
+    pub sort: LibrarySort,
     pub show_filenames: bool,
     selected_path: Option<PathBuf>,
     pub page_size: Cell<usize>,
@@ -359,7 +417,7 @@ impl LibraryIndex {
             filter_snapshot: None,
             group: LibraryGroup::All,
             format_filter: None,
-            sort: SortOrder::NameAsc,
+            sort: LibrarySort::NameAsc,
             show_filenames: false,
             selected_path: None,
             page_size: Cell::new(16),
@@ -873,7 +931,7 @@ impl LibraryIndex {
             };
             if group == LibraryGroup::ByFormat
                 || (matches!(group, LibraryGroup::All | LibraryGroup::Favorites)
-                    && sort == SortOrder::Format)
+                    && sort == LibrarySort::Format)
             {
                 let mut keyed: Vec<(usize, Cow<'static, str>)> = self
                     .filtered_indices
@@ -898,9 +956,17 @@ impl LibraryIndex {
                             .cmp(&ea.last_played_secs)
                             .then_with(|| cmp_name(ea, eb)),
                         _ => match sort {
-                            SortOrder::NameAsc => cmp_name(ea, eb),
-                            SortOrder::NameDesc => cmp_name(eb, ea),
-                            SortOrder::Format => unreachable!(),
+                            LibrarySort::NameAsc => cmp_name(ea, eb),
+                            LibrarySort::NameDesc => cmp_name(eb, ea),
+                            LibrarySort::Duration => eb
+                                .duration
+                                .cmp(&ea.duration)
+                                .then_with(|| cmp_name(ea, eb)),
+                            LibrarySort::Channels => eb
+                                .channels
+                                .cmp(&ea.channels)
+                                .then_with(|| cmp_name(ea, eb)),
+                            LibrarySort::Format => unreachable!(),
                         },
                     }
                 });

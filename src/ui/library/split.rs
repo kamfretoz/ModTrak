@@ -115,12 +115,14 @@ const SPLIT_FILES_FILTERED_HINTS: &[(&str, &str)] =
     &[("↵", "play"), ("Esc", "clear"), ("Tab", "focus")];
 const LIBRARY_HINTS: &[(&str, &str)] = &[
     ("↵", "play"),
-    ("a", "queue"),
+    ("a/A", "queue"),
+    ("P", "next"),
+    ("o", "files"),
     ("Tab", "queue"),
-    ("L", "files"),
+    ("L", "mode"),
     ("e", "sources"),
     ("F", "group"),
-    ("N", "name"),
+    ("S", "sort"),
     ("*", "fav"),
     ("/", "filter"),
     ("w", "split"),
@@ -128,14 +130,16 @@ const LIBRARY_HINTS: &[(&str, &str)] = &[
 ];
 const LIBRARY_FILTERED_HINTS: &[(&str, &str)] = &[
     ("↵", "play"),
-    ("a", "queue"),
+    ("a/A", "queue"),
+    ("P", "next"),
     ("Esc", "clear"),
     ("/", "edit"),
     ("?", "help"),
 ];
 const SPLIT_LIBRARY_HINTS: &[(&str, &str)] = &[
     ("↵", "play"),
-    ("a", "add"),
+    ("a/A", "add"),
+    ("P", "next"),
     ("*", "fav"),
     ("L", "files"),
     ("/", "filter"),

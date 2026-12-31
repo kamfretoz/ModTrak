@@ -261,6 +261,24 @@ impl Browser {
         });
     }
 
+    pub fn reveal(&mut self, path: PathBuf) {
+        let Some(parent) = path.parent().map(Path::to_path_buf) else {
+            return;
+        };
+        if self.cwd == parent {
+            self.query.clear();
+            self.filter_active = false;
+            self.filter_snapshot = None;
+            if self.entries.iter().any(|entry| entry.path == path) {
+                self.selected = Some(path);
+                self.center_on_next_draw.set(true);
+            }
+        } else {
+            self.cursor_memory.insert(parent.clone(), path);
+            self.navigate(parent);
+        }
+    }
+
     pub fn refresh(&mut self) {
         self.navigate(self.cwd.clone());
     }

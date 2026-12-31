@@ -454,6 +454,7 @@ fn render_folder_picker_modal(
                 owner: FilterOwner::LibraryPicker,
                 ascii: app.ascii_mode,
                 plain,
+                placeholder: None,
             },
             3,
         );

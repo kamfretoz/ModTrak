@@ -2188,6 +2188,7 @@ pub(in crate::ui) fn render(
             owner: FilterOwner::Settings,
             ascii: app.ascii_mode,
             plain,
+            placeholder: None,
         },
         3,
     );

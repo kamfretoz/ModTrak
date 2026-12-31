@@ -1,14 +1,21 @@
 pub(super) mod sources;
 pub(super) mod split;
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use ratatui::{
     Frame,
     layout::{Alignment, Constraint, Rect},
     style::{Color, Modifier, Style},
+    text::{Line, Span},
     widgets::{Cell, Paragraph, Row, Table, TableState},
 };
 
-use crate::{app::App, audio::State, files::SortOrder, library::LibraryGroup};
+use crate::{
+    app::App,
+    audio::State,
+    library::{LibraryGroup, LibrarySort},
+};
 
 use super::{
     FOCUS, INFO, MUTED, PLAYING, TEXT, WARNING, browse_strip, clip_ellipsis, display_width,
@@ -31,7 +38,7 @@ pub(super) fn pane_chrome(
     if app.library.group != LibraryGroup::All {
         parts.push(app.library.group.label().to_owned());
     }
-    if app.library.sort != SortOrder::NameAsc {
+    if app.library.sort != LibrarySort::NameAsc {
         parts.push(format!("sort: {}", app.library.sort.label(app.ascii_mode)));
     }
     let badge = if parts.is_empty() {
@@ -93,6 +100,7 @@ pub(super) fn render_body(
             owner: FilterOwner::Files,
             ascii: app.ascii_mode,
             plain,
+            placeholder: Some("fmt: ch: fav: unplayed: dup:"),
         },
     );
 
@@ -110,43 +118,91 @@ pub(super) fn render_body(
     }
 
     if matched == 0 {
-        let msg = if app.library_sources.is_empty() {
-            "No library folders configured. Press 'e' to add a folder or 'M' in Files.".to_owned()
+        let (headline, hint): (String, Option<&'static str>) = if app.library_sources.is_empty() {
+            (
+                "No library folders configured".to_owned(),
+                Some("Press 'e' to add folders, or 'M' on a folder in Files"),
+            )
         } else if app.library.scan.active && total == 0 {
-            format!(
-                "Scanning library folders ({})... Esc to cancel",
-                app.library.scan.scanned
+            (
+                format!("Scanning library ({} files)...", app.library.scan.scanned),
+                Some("Esc to cancel"),
             )
         } else if !app.library.query.is_empty() {
-            format!(
-                "No matches for \"{}\" — Esc to clear",
-                safe_text(&app.library.query)
+            (
+                format!("No matches for \"{}\"", safe_text(&app.library.query)),
+                Some("Esc to clear filter"),
             )
         } else {
             match app.library.group {
-                LibraryGroup::Favorites => {
-                    "No favorite tracks yet. Press '*' on a track.".to_owned()
-                }
-                LibraryGroup::Recent => "No recently played tracks yet.".to_owned(),
-                _ => "No supported tracks found in configured folders.".to_owned(),
+                LibraryGroup::Favorites => (
+                    "No favorite tracks yet".to_owned(),
+                    Some("Press '*' on any track to star it"),
+                ),
+                LibraryGroup::Recent => (
+                    "No recently played tracks".to_owned(),
+                    Some("Tracks appear here after you play them"),
+                ),
+                _ => (
+                    "No supported tracks found".to_owned(),
+                    Some("Press 'e' to manage folders or F5 to rescan"),
+                ),
             }
         };
-        let msg_area = Rect {
-            x: list_area.x,
-            y: list_area.y + list_area.height / 2,
-            width: list_area.width,
-            height: 1,
-        };
-        frame.render_widget(
-            Paragraph::new(clip_ellipsis(
-                &msg,
-                usize::from(list_area.width),
-                app.ascii_mode,
-            ))
-            .alignment(Alignment::Center)
-            .style(Style::default().fg(ink(app, MUTED))),
-            msg_area,
-        );
+        let mid_y = list_area.y + list_area.height / 2;
+        if let Some(hint_text) = hint
+            && list_area.height >= 3
+        {
+            let head_area = Rect {
+                x: list_area.x,
+                y: mid_y.saturating_sub(1),
+                width: list_area.width,
+                height: 1,
+            };
+            let hint_area = Rect {
+                x: list_area.x,
+                y: mid_y,
+                width: list_area.width,
+                height: 1,
+            };
+            frame.render_widget(
+                Paragraph::new(clip_ellipsis(
+                    &headline,
+                    usize::from(list_area.width),
+                    app.ascii_mode,
+                ))
+                .alignment(Alignment::Center)
+                .style(Style::default().fg(ink(app, TEXT))),
+                head_area,
+            );
+            frame.render_widget(
+                Paragraph::new(clip_ellipsis(
+                    hint_text,
+                    usize::from(list_area.width),
+                    app.ascii_mode,
+                ))
+                .alignment(Alignment::Center)
+                .style(Style::default().fg(ink(app, MUTED))),
+                hint_area,
+            );
+        } else {
+            let msg_area = Rect {
+                x: list_area.x,
+                y: mid_y,
+                width: list_area.width,
+                height: 1,
+            };
+            frame.render_widget(
+                Paragraph::new(clip_ellipsis(
+                    &headline,
+                    usize::from(list_area.width),
+                    app.ascii_mode,
+                ))
+                .alignment(Alignment::Center)
+                .style(Style::default().fg(ink(app, MUTED))),
+                msg_area,
+            );
+        }
         return (
             Some(ListHit {
                 area,
@@ -182,30 +238,57 @@ pub(super) fn render_body(
         .current()
         .and_then(|id| app.queue.entries().iter().find(|e| e.id == id))
         .map(|e| e.path.as_path());
-    let is_playing_active = app
-        .controller
-        .as_ref()
-        .is_some_and(|c| matches!(c.current().state, State::Playing | State::Paused));
+    let playing_state = app.controller.as_ref().map(|c| c.current().state);
+    let is_playing_active = matches!(playing_state, Some(State::Playing | State::Paused));
+    let is_paused = matches!(playing_state, Some(State::Paused));
+    let playing_glyph: String = if app.ascii_mode {
+        ">".to_owned()
+    } else if app.visual_state.reduced_motion || !is_playing_active || is_paused {
+        "▸".to_owned()
+    } else {
+        const BARS: [char; 4] = ['▂', '▄', '▆', '▄'];
+        BARS[((app.ui_fx.shimmer_phase * 2.5) as usize) % BARS.len()].to_string()
+    };
 
     let width = usize::from(list_area.width);
-    let show_folder = width >= 60;
-    let show_duration = width >= 44;
     let show_format = width >= 34;
+    let show_duration = width >= 44;
+    let show_played = app.library.group == LibraryGroup::Recent && width >= 54;
+    let show_folder = width >= 62;
+    let show_channels = width >= 76;
+
+    let now_secs = if show_played {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    } else {
+        0
+    };
 
     let end = (offset + body_rows).min(matched);
     let focused_pane = !windowed || app.focus == crate::app::Focus::Browser;
     let accent = ink(app, FOCUS);
     let playing_fg = ink(app, PLAYING);
+    let warning_fg = ink(app, WARNING);
     let text_fg = ink(app, TEXT);
     let muted_fg = ink(app, MUTED);
 
     let col_spacing = crate::ui::density::list_col_spacing(app.ui_density);
     let table_area = crate::ui::widgets::scroll::content_area(list_area, matched, body_rows);
-    let col_count =
-        2usize + usize::from(show_folder) + usize::from(show_format) + usize::from(show_duration);
+    let col_count = 2usize
+        + usize::from(show_folder)
+        + usize::from(show_channels)
+        + usize::from(show_format)
+        + usize::from(show_duration)
+        + usize::from(show_played);
     let gaps = usize::from(col_spacing) * col_count.saturating_sub(1);
-    let fixed_other =
-        2usize + if show_format { 5 } else { 0 } + if show_duration { 6 } else { 0 } + gaps;
+    let fixed_other = 3usize
+        + if show_channels { 4 } else { 0 }
+        + if show_format { 5 } else { 0 }
+        + if show_duration { 6 } else { 0 }
+        + if show_played { 6 } else { 0 }
+        + gaps;
     let avail_for_title_and_folder = usize::from(table_area.width).saturating_sub(fixed_other);
     let folder_w: u16 = if show_folder {
         let mut title_max = 0usize;
@@ -252,58 +335,39 @@ pub(super) fn render_body(
             let is_selected = pos == selected_pos;
             let is_playing = is_playing_active && playing_path == Some(entry.path.as_path());
             let in_queue = app.queue.contains_path(&entry.path);
-            let marker = match (is_selected, is_playing, entry.favorite, in_queue) {
-                (true, true, _, _) => {
-                    if app.ascii_mode {
-                        ">*"
-                    } else {
-                        "│▸"
-                    }
-                }
-                (true, false, true, _) => {
-                    if app.ascii_mode {
-                        ">*"
-                    } else {
-                        "│★"
-                    }
-                }
-                (true, false, false, true) => {
-                    if app.ascii_mode {
-                        ">+"
-                    } else {
-                        "│✓"
-                    }
-                }
-                (true, false, false, false) => {
-                    if app.ascii_mode {
-                        "> "
-                    } else {
-                        "│ "
-                    }
-                }
-                (false, true, _, _) => {
-                    if app.ascii_mode {
-                        " *"
-                    } else {
-                        " ▸"
-                    }
-                }
-                (false, false, true, _) => {
-                    if app.ascii_mode {
-                        " *"
-                    } else {
-                        " ★"
-                    }
-                }
-                (false, false, false, true) => {
-                    if app.ascii_mode {
-                        " +"
-                    } else {
-                        " ✓"
-                    }
-                }
-                (false, false, false, false) => "  ",
+            let sel_span = Span::styled(
+                if is_selected {
+                    if app.ascii_mode || plain { "|" } else { "│" }
+                } else {
+                    " "
+                },
+                Style::default().fg(if is_playing {
+                    playing_fg
+                } else if is_selected {
+                    accent
+                } else {
+                    muted_fg
+                }),
+            );
+            let status_span = if is_playing {
+                Span::styled(playing_glyph.clone(), Style::default().fg(playing_fg))
+            } else if in_queue {
+                Span::styled(
+                    if app.ascii_mode { "+" } else { "✓" },
+                    Style::default().fg(playing_fg),
+                )
+            } else {
+                Span::raw(" ")
             };
+            let fav_span = if entry.favorite {
+                Span::styled(
+                    if app.ascii_mode { "*" } else { "★" },
+                    Style::default().fg(warning_fg),
+                )
+            } else {
+                Span::raw(" ")
+            };
+            let marker_cell = Cell::from(Line::from(vec![sel_span, status_span, fav_span]));
 
             let cleaned: String;
             let shown = if app.library.show_filenames {
@@ -348,16 +412,7 @@ pub(super) fn render_body(
                 Cell::from(title).style(Style::default().fg(title_fg))
             };
 
-            let mut cells = vec![
-                Cell::from(marker).style(Style::default().fg(if is_playing || in_queue {
-                    playing_fg
-                } else if is_selected {
-                    accent
-                } else {
-                    muted_fg
-                })),
-                title_cell,
-            ];
+            let mut cells = vec![marker_cell, title_cell];
             if show_folder {
                 let folder = entry
                     .path
@@ -372,10 +427,20 @@ pub(super) fn render_body(
                     .style(Style::default().fg(muted_fg)),
                 );
             }
+            if show_channels {
+                let ch = if entry.channels > 0 {
+                    format!("{:>4}", entry.channels)
+                } else {
+                    "   -".to_owned()
+                };
+                cells.push(Cell::from(ch).style(Style::default().fg(muted_fg)));
+            }
             if show_format {
                 cells.push(
-                    Cell::from(crate::ui::text::format_ext(&entry.path))
-                        .style(Style::default().fg(muted_fg)),
+                    Cell::from(
+                        clip_ellipsis(&entry.format_tag(), 5, app.ascii_mode).into_owned(),
+                    )
+                    .style(Style::default().fg(muted_fg)),
                 );
             }
             if show_duration {
@@ -383,7 +448,11 @@ pub(super) fn render_body(
                     .duration
                     .map(format_mmss)
                     .unwrap_or_else(|| "--:--".to_owned());
-                cells.push(Cell::from(dur).style(Style::default().fg(muted_fg)));
+                cells.push(Cell::from(format!("{dur:>6}")).style(Style::default().fg(muted_fg)));
+            }
+            if show_played {
+                let age = format_relative_age(entry.last_played_secs, now_secs);
+                cells.push(Cell::from(format!("{age:>6}")).style(Style::default().fg(muted_fg)));
             }
 
             let row_style = if is_selected {
@@ -407,14 +476,20 @@ pub(super) fn render_body(
         })
         .collect();
 
-    let mut constraints = vec![Constraint::Length(2), Constraint::Min(8)];
+    let mut constraints = vec![Constraint::Length(3), Constraint::Min(8)];
     if show_folder {
         constraints.push(Constraint::Length(folder_w));
+    }
+    if show_channels {
+        constraints.push(Constraint::Length(4));
     }
     if show_format {
         constraints.push(Constraint::Length(5));
     }
     if show_duration {
+        constraints.push(Constraint::Length(6));
+    }
+    if show_played {
         constraints.push(Constraint::Length(6));
     }
 
@@ -427,41 +502,54 @@ pub(super) fn render_body(
         } else {
             "Title"
         };
+        let up = if app.ascii_mode { "^" } else { "▲" };
+        let down = if app.ascii_mode { "v" } else { "▼" };
         let title_hdr: String = match (app.library.group, app.library.sort) {
-            (LibraryGroup::ByFormat | LibraryGroup::Recent, _) | (_, SortOrder::Format) => {
+            (LibraryGroup::ByFormat | LibraryGroup::Recent, _) => name_label.to_owned(),
+            (_, LibrarySort::NameAsc) => format!("{name_label} {up}"),
+            (_, LibrarySort::NameDesc) => format!("{name_label} {down}"),
+            (_, LibrarySort::Format | LibrarySort::Duration | LibrarySort::Channels) => {
                 name_label.to_owned()
             }
-            (_, SortOrder::NameAsc) => {
-                if app.ascii_mode {
-                    format!("{name_label} ^")
-                } else {
-                    format!("{name_label} ▲")
-                }
-            }
-            (_, SortOrder::NameDesc) => {
-                if app.ascii_mode {
-                    format!("{name_label} v")
-                } else {
-                    format!("{name_label} ▼")
-                }
-            }
+        };
+        let ch_hdr = if !matches!(app.library.group, LibraryGroup::ByFormat | LibraryGroup::Recent)
+            && app.library.sort == LibrarySort::Channels
+        {
+            format!("Ch {down}")
+        } else {
+            "  Ch".to_owned()
         };
         let fmt_hdr = if app.library.group == LibraryGroup::ByFormat
-            || app.library.sort == SortOrder::Format
+            || (app.library.group != LibraryGroup::Recent && app.library.sort == LibrarySort::Format)
         {
-            if app.ascii_mode { "Fmt ^" } else { "Fmt ▲" }
+            format!("Fmt {up}")
         } else {
-            "Fmt"
+            "Fmt".to_owned()
         };
+        let time_hdr =
+            if !matches!(app.library.group, LibraryGroup::ByFormat | LibraryGroup::Recent)
+                && app.library.sort == LibrarySort::Duration
+            {
+                format!("Time {down}")
+            } else {
+                "  Time".to_owned()
+            };
+        let played_hdr = format!("Age {down}");
         let mut hdr = vec![Cell::from(""), Cell::from(title_hdr)];
         if show_folder {
             hdr.push(Cell::from("Folder"));
+        }
+        if show_channels {
+            hdr.push(Cell::from(ch_hdr));
         }
         if show_format {
             hdr.push(Cell::from(fmt_hdr));
         }
         if show_duration {
-            hdr.push(Cell::from("Time"));
+            hdr.push(Cell::from(time_hdr));
+        }
+        if show_played {
+            hdr.push(Cell::from(played_hdr));
         }
         table = table.header(
             Row::new(hdr)
@@ -504,4 +592,24 @@ pub(super) fn render_body(
         filter_hit,
         strip_hit,
     )
+}
+
+fn format_relative_age(timestamp_secs: u64, now_secs: u64) -> String {
+    if timestamp_secs == 0 {
+        return "--".to_owned();
+    }
+    let diff = now_secs.saturating_sub(timestamp_secs);
+    if diff < 60 {
+        "now".to_owned()
+    } else if diff < 3_600 {
+        format!("{}m", diff / 60)
+    } else if diff < 86_400 {
+        format!("{}h", diff / 3_600)
+    } else if diff < 86_400 * 30 {
+        format!("{}d", diff / 86_400)
+    } else if diff < 86_400 * 365 {
+        format!("{}mo", diff / (86_400 * 30))
+    } else {
+        format!("{}y", diff / (86_400 * 365))
+    }
 }
