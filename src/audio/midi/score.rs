@@ -421,6 +421,45 @@ pub mod midi {
             self.pitch_range
         }
 
+        /// Builds a fast full-track velocity-energy envelope (`0..=255`) for the transport seekbar.
+        pub fn waveform_envelope(&self, buckets: usize) -> Vec<u8> {
+            let mut out = vec![0_u8; buckets];
+            if buckets == 0
+                || !self.duration_seconds.is_finite()
+                || self.duration_seconds <= 0.0
+                || self.notes.is_empty()
+            {
+                return out;
+            }
+            let mut energy = vec![0.0_f32; buckets];
+            let inv_dur = buckets as f64 / self.duration_seconds;
+            let mut max_e = 0.0_f32;
+            for note in &self.notes {
+                let s = note.start_seconds.max(0.0);
+                let e = note.end_seconds.max(s).min(self.duration_seconds);
+                let b0 = ((s * inv_dur).floor() as usize).min(buckets - 1);
+                let b1 = ((e * inv_dur).floor() as usize).min(buckets - 1);
+                let v = f32::from(note.velocity.max(1)) / 127.0;
+                for slot in &mut energy[b0..=b1] {
+                    *slot += v;
+                    if *slot > max_e {
+                        max_e = *slot;
+                    }
+                }
+            }
+            if max_e <= 1e-6 {
+                return out;
+            }
+            // Mild sqrt compression so quiet passages stay visible alongside dense chords.
+            let inv_max = 1.0 / max_e;
+            for (dst, val) in out.iter_mut().zip(energy) {
+                if val > 0.0 {
+                    *dst = (((val * inv_max).sqrt().clamp(0.0, 1.0)) * 255.0).round() as u8;
+                }
+            }
+            out
+        }
+
         pub fn tempo_at(&self, seconds: f64) -> f64 {
             let idx = self.tempos.partition_point(|t| t.seconds <= seconds);
             self.tempos[idx.saturating_sub(1)].bpm

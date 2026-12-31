@@ -1494,6 +1494,75 @@ pub fn measure_file_loudness(
     Ok(meter.finish())
 }
 
+/// Fast cancellable background peak-envelope scan for tracker modules (16 kHz, capped at 10 min).
+pub fn scan_tracker_waveform(
+    input: &Path,
+    tracker_engine: TrackerEngineChoice,
+    subsong: usize,
+    duration_secs: f64,
+    buckets: usize,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Option<Vec<u8>> {
+    if buckets == 0 || !duration_secs.is_finite() || duration_secs <= 0.0 || duration_secs > 600.0 {
+        return None;
+    }
+    let rate = 16_000_u32;
+    // Authentic C replayers (pt2/ft2/st3/it2) are single-instance and locked by live playback;
+    // scan with a reentrant multi-instance engine so background waveform analysis never contends.
+    let scan_engine = match tracker_engine {
+        TrackerEngineChoice::LibXmp if cfg!(feature = "backend-xmp") => TrackerEngineChoice::LibXmp,
+        _ if cfg!(feature = "backend-openmpt") => TrackerEngineChoice::OpenMpt,
+        _ if cfg!(feature = "backend-xmp") => TrackerEngineChoice::LibXmp,
+        other => other,
+    };
+    let mut song = Tracker::load_with_engine(input, rate, scan_engine).ok()?;
+    if subsong > 0 {
+        let _ = song.select_subsong(subsong);
+    }
+    let _ = song.set_repeat_count(0);
+    let total_frames = ((duration_secs * f64::from(rate)).round() as u64).max(1);
+    let mut peaks = vec![0.0_f32; buckets];
+    let mut left = [0.0_f32; CHUNK_FRAMES];
+    let mut right = [0.0_f32; CHUNK_FRAMES];
+    let mut frame_pos = 0_u64;
+    let mut global_peak = 0.0_f32;
+    while frame_pos < total_frames {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return None;
+        }
+        let count = song.render(&mut left, &mut right);
+        if count == 0 {
+            break;
+        }
+        let mut chunk_peak = 0.0_f32;
+        for i in 0..count {
+            chunk_peak = chunk_peak.max(left[i].abs()).max(right[i].abs());
+        }
+        let b0 = ((frame_pos as u128 * buckets as u128) / total_frames as u128)
+            .min((buckets - 1) as u128) as usize;
+        let b1 = (((frame_pos + count as u64).saturating_sub(1) as u128 * buckets as u128)
+            / total_frames as u128)
+            .min((buckets - 1) as u128) as usize;
+        for slot in &mut peaks[b0..=b1] {
+            if chunk_peak > *slot {
+                *slot = chunk_peak;
+            }
+        }
+        global_peak = global_peak.max(chunk_peak);
+        frame_pos = frame_pos.saturating_add(count as u64);
+    }
+    if cancel.load(std::sync::atomic::Ordering::Relaxed) || global_peak <= 1e-6 {
+        return None;
+    }
+    let norm = 1.0 / global_peak.max(0.25);
+    Some(
+        peaks
+            .into_iter()
+            .map(|p| ((p * norm).clamp(0.0, 1.0) * 255.0).round() as u8)
+            .collect(),
+    )
+}
+
 #[cfg(test)]
 mod mixtape_tests {
     use super::*;

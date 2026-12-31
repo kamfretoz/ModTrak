@@ -567,8 +567,10 @@ pub fn render_at(frame: &mut Frame<'_>, app: &mut App, now: Instant) {
             } else {
                 None
             };
-            if app.visual == crate::app::Visual::NoteDots
-                && signal == player::SignalStatus::Playing
+            if matches!(
+                app.visual,
+                crate::app::Visual::NoteDots | crate::app::Visual::Keyboard
+            ) && signal == player::SignalStatus::Playing
                 && !app.visual_state.frozen
                 && app.timeline.notes.is_none()
                 && tracker_note_dots.is_none()
@@ -593,7 +595,7 @@ pub fn render_at(frame: &mut Frame<'_>, app: &mut App, now: Instant) {
                         }
                     }
                 }
-                if !frame_notes.is_empty() {
+                if !frame_notes.is_empty() || app.visual == crate::app::Visual::Keyboard {
                     app.visual_state.push_note_dots(&frame_notes);
                 }
             }
@@ -743,8 +745,13 @@ pub fn render_at(frame: &mut Frame<'_>, app: &mut App, now: Instant) {
         && let Some(track) = snap.track.as_ref()
     {
         if crate::library::import::is_midi_extension(track.path()) {
-            if app.deck_center_mode == fx::DeckCenterMode::PianoRoll && app.timeline.notes.is_none()
-            {
+            let needs_midi_notes = app.deck_center_mode == fx::DeckCenterMode::PianoRoll
+                || (app.active_tab == ActiveTab::Visualizer
+                    && matches!(
+                        app.visual,
+                        crate::app::Visual::NoteDots | crate::app::Visual::Keyboard
+                    ));
+            if needs_midi_notes && app.timeline.notes.is_none() {
                 app.refresh_timeline();
             }
         } else if crate::library::import::is_chip_extension(track.path()) {

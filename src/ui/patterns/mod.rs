@@ -57,6 +57,7 @@ pub(crate) struct TrackerExtras<'a> {
     pub soundfont_info: Option<&'a modtrak_audio_core::midi::SoundFontInfo>,
     pub cached_viewports: &'a [std::sync::Arc<TrackerViewport>],
     pub audible_cursor: Option<TrackerCursor>,
+    pub is_playing: bool,
 }
 
 const WINDOWS: [f64; 5] = [4.0, 8.0, 16.0, 32.0, 64.0];

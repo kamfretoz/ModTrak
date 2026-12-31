@@ -231,6 +231,7 @@ pub(in crate::ui) fn render<'a>(
         soundfont_info: view.soundfont_info,
         cached_viewports: view.cached_viewports,
         audible_cursor: view.audible_cursor,
+        is_playing: playing,
     };
 
     if matches!(source, TimelineSource::Unavailable) {

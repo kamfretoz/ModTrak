@@ -425,8 +425,8 @@ pub(super) fn render(
     let table = grid_area.height >= y_cursor + 6;
     let body_top = if table { y_cursor + 3 } else { y_cursor + 1 };
     let total_body_h = usize::from(grid_area.height.saturating_sub(body_top));
-    let show_decoder =
-        total_body_h >= 3 && (!state.follow || state.layout == TrackerLayout::Detailed);
+    let is_playing = ctx.extras.is_some_and(|e| e.is_playing);
+    let show_decoder = total_body_h >= 3 && (!state.follow || !is_playing);
     let after_decoder = if show_decoder {
         total_body_h - 1
     } else {

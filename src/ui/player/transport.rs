@@ -1109,7 +1109,11 @@ fn render_progress_row(
                 spans.push(Span::raw("-".repeat(bar_w)));
             }
         } else if let Some(r) = ratio {
-            let pos = ((r * (bar_w - 1) as f64).round() as usize).min(bar_w - 1);
+            // Single unified coordinate mapping shared with `playback_tick.rs`:
+            // `pos = floor(r * bar_w)` and column `col` owns exact buckets `[b_start..b_end)`
+            // where `(b * bar_w) / SCRUBBER_BUCKETS == col`. Live peaks at `floor(r * N)` can
+            // mathematically never land in `col > pos`.
+            let pos = ((r * bar_w as f64).floor() as usize).min(bar_w - 1);
             let dur_secs = total.map_or(0.0, |d| d.as_secs_f64());
             let loop_a_col = app.ab_loop.0.filter(|_| dur_secs > 0.0).map(|s| {
                 (((s / dur_secs).clamp(0.0, 1.0) * (bar_w - 1) as f64).round() as usize)
@@ -1151,8 +1155,7 @@ fn render_progress_row(
                 } else if bm_cols.contains(&col) {
                     spans.push(Span::styled("◆", Style::default().fg(ink(app, INFO))));
                 } else {
-                    let bucket = (col * 128) / bar_w.max(1);
-                    let env = app.scrubber_envelope[bucket.min(127)];
+                    let env = scrubber_column_peak(&app.scrubber_envelope, col, bar_w);
                     let in_loop = match (loop_a_col, loop_b_col) {
                         (Some(a), Some(b)) => col >= a.min(b) && col <= a.max(b),
                         _ => false,
@@ -1205,4 +1208,46 @@ fn render_progress_row(
         Style::default().fg(ink(app, right_color)),
     ));
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+/// Returns the peak value for seekbar column `col` over its exact owned bucket interval
+/// `b` where `(b * bar_w) / N == col`.
+fn scrubber_column_peak(envelope: &[u8], col: usize, bar_w: usize) -> u8 {
+    let n = envelope.len();
+    if n == 0 || bar_w == 0 {
+        return 0;
+    }
+    let b_start = (col * n).div_ceil(bar_w);
+    let b_end = ((col + 1) * n).div_ceil(bar_w).min(n);
+    if b_start < b_end {
+        envelope[b_start..b_end].iter().copied().max().unwrap_or(0)
+    } else {
+        envelope[((col * n) / bar_w).min(n - 1)]
+    }
+}
+
+#[cfg(test)]
+mod scrubber_tests {
+    use super::*;
+
+    #[test]
+    fn live_peak_bucket_never_bleeds_ahead_of_thumb_for_any_width() {
+        let n = crate::app::SCRUBBER_BUCKETS;
+        for bar_w in [20usize, 80, 128, 199, 200, 317, 512] {
+            for step in 0..1000 {
+                let r = (step as f64) / 1000.0;
+                let pos = ((r * bar_w as f64).floor() as usize).min(bar_w - 1);
+                let live_b = ((r * n as f64) as usize).min(n - 1);
+                let mut env = vec![0u8; n];
+                env[live_b] = 255;
+                if pos + 1 < bar_w {
+                    assert_eq!(
+                        scrubber_column_peak(&env, pos + 1, bar_w),
+                        0,
+                        "bleed at bar_w={bar_w}, r={r}, pos={pos}, live_b={live_b}"
+                    );
+                }
+            }
+        }
+    }
 }

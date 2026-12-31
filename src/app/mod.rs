@@ -924,6 +924,11 @@ impl Default for LogsUi {
     }
 }
 
+/// Resolution of the transport waveform scrubber peak envelope (covers up to 512+ cols cleanly).
+pub const SCRUBBER_BUCKETS: usize = 512;
+
+pub type ScrubberScanRx = std::sync::mpsc::Receiver<((PathBuf, usize), Vec<u8>)>;
+
 pub struct App {
     pub browser: Option<crate::files::Browser>,
     pub library_mode: bool,
@@ -1077,9 +1082,11 @@ pub struct App {
     pub midi_learn_target: Option<crate::persistence::MidiCcTarget>,
     pub midi_channel_programs: [u8; 16],
     pub mute_presets: [Option<u64>; 4],
-    /// Live 128-bucket peak envelope (`0..=255`) for the transport Waveform Scrubber bar.
-    pub scrubber_envelope: [u8; 128],
-    pub scrubber_gen: Option<u64>,
+    pub scrubber_envelope: [u8; SCRUBBER_BUCKETS],
+    pub scrubber_track: Option<(PathBuf, usize)>,
+    pub scrubber_prescan_started: bool,
+    pub scrubber_scan_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    pub scrubber_scan_rx: Option<ScrubberScanRx>,
     pub discord_rpc_enabled: bool,
     pub discord_client_id: Option<String>,
     pub scrobble_enabled: bool,
@@ -1265,8 +1272,11 @@ impl Default for App {
             midi_learn_target: None,
             midi_channel_programs: [0; 16],
             mute_presets: [None; 4],
-            scrubber_envelope: [0; 128],
-            scrubber_gen: None,
+            scrubber_envelope: [0; SCRUBBER_BUCKETS],
+            scrubber_track: None,
+            scrubber_prescan_started: false,
+            scrubber_scan_cancel: None,
+            scrubber_scan_rx: None,
             discord_rpc_enabled: false,
             discord_client_id: None,
             scrobble_enabled: false,

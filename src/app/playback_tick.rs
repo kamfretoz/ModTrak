@@ -69,18 +69,106 @@ impl App {
             self.commit_state();
         }
         changed |= self.drain_analyzer_taps(now);
+        if let Some(rx) = &self.scrubber_scan_rx
+            && let Ok((key, env)) = rx.try_recv()
+        {
+            if self.scrubber_track.as_ref() == Some(&key) {
+                for (dst, src) in self.scrubber_envelope.iter_mut().zip(env) {
+                    if src > *dst {
+                        *dst = src;
+                    }
+                }
+                changed = true;
+            }
+            self.scrubber_scan_rx = None;
+            self.scrubber_scan_cancel = None;
+        }
         if let Some(snapshot) = self.controller.as_ref().map(|c| c.current()) {
-            let gen_id = snapshot.generation.0;
-            if self.scrubber_gen != Some(gen_id) {
-                self.scrubber_gen = Some(gen_id);
-                self.scrubber_envelope = [0; 128];
+            let track_key = snapshot
+                .track
+                .as_ref()
+                .map(|t| (t.path().to_path_buf(), self.subsong_index));
+            if self.scrubber_track != track_key {
+                if let Some(cancel) = self.scrubber_scan_cancel.take() {
+                    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                self.scrubber_scan_rx = None;
+                self.scrubber_track = track_key.clone();
+                self.scrubber_envelope = [0; super::SCRUBBER_BUCKETS];
+                self.scrubber_prescan_started = false;
+            }
+            if !self.scrubber_prescan_started {
+                match snapshot.track.as_ref() {
+                    Some(crate::audio::Track::Tracker { path, .. }) => {
+                        if let Some(dur) = snapshot
+                            .duration
+                            .filter(|d| d.is_finite() && *d > 0.0 && *d <= 600.0)
+                        {
+                            let cancel =
+                                std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                            let cancel_worker = std::sync::Arc::clone(&cancel);
+                            let (tx, rx) = std::sync::mpsc::channel();
+                            let engine = self.tracker_engine;
+                            let subsong = self.subsong_index;
+                            let scan_path = path.clone();
+                            let key_worker = (path.clone(), subsong);
+                            self.scrubber_prescan_started = true;
+                            if std::thread::Builder::new()
+                                .name("modtrak-wave-scan".to_owned())
+                                .spawn(move || {
+                                    crate::concurrency::set_current_thread_nice(10);
+                                    if let Some(env) = crate::audio::export::scan_tracker_waveform(
+                                        &scan_path,
+                                        engine,
+                                        subsong,
+                                        dur,
+                                        super::SCRUBBER_BUCKETS,
+                                        &cancel_worker,
+                                    ) {
+                                        let _ = tx.send((key_worker, env));
+                                    }
+                                })
+                                .is_ok()
+                            {
+                                self.scrubber_scan_cancel = Some(cancel);
+                                self.scrubber_scan_rx = Some(rx);
+                            }
+                        }
+                    }
+                    Some(crate::audio::Track::Midi { path, .. }) => {
+                        if let Some(notes) = self.timeline.notes.as_ref()
+                            && self
+                                .timeline
+                                .target
+                                .as_ref()
+                                .is_some_and(|(tpath, _)| tpath == path)
+                        {
+                            let env = notes.waveform_envelope(super::SCRUBBER_BUCKETS);
+                            for (dst, src) in self.scrubber_envelope.iter_mut().zip(env) {
+                                if src > *dst {
+                                    *dst = src;
+                                }
+                            }
+                            self.scrubber_prescan_started = true;
+                            changed = true;
+                        } else if self.timeline.notes.is_none() {
+                            self.refresh_timeline();
+                        }
+                    }
+                    _ => {}
+                }
             }
             if matches!(snapshot.state, State::Playing)
                 && let Some(dur) = snapshot.duration.filter(|d| d.is_finite() && *d > 0.0)
             {
-                let ratio = (snapshot.seconds / dur).clamp(0.0, 0.9999);
-                let bucket = ((ratio * 128.0) as usize).min(127);
-                let peak = self.dsp_levels.peak[0].max(self.dsp_levels.peak[1]).clamp(0.0, 1.0);
+                let audible_secs =
+                    snapshot.song_frame as f64 / f64::from(snapshot.sample_rate.max(1));
+                let ratio = (audible_secs / dur).clamp(0.0, 0.9999);
+                let bucket = ((ratio * super::SCRUBBER_BUCKETS as f64) as usize)
+                    .min(super::SCRUBBER_BUCKETS - 1);
+                let peak = self.dsp_levels.peak[0]
+                    .max(self.dsp_levels.peak[1])
+                    .clamp(0.0, 1.0);
                 let quantized = (peak * 255.0).round() as u8;
                 if quantized > self.scrubber_envelope[bucket] {
                     self.scrubber_envelope[bucket] = quantized;
