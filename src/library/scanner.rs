@@ -10,9 +10,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+use ignore::{WalkBuilder, WalkState};
 use modtrak_audio_core::TrackerEngineChoice;
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
-use walkdir::WalkDir;
 
 use crate::{
     audio::midi::smf,
@@ -24,7 +24,7 @@ use crate::{
 use super::{LibraryEntry, MAX_LIBRARY_ENTRIES, mtime_to_secs};
 
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
-const BATCH_SIZE: usize = 512;
+const WORKER_BATCH_SIZE: usize = 128;
 
 #[derive(Debug)]
 pub enum ScanCommand {
@@ -192,6 +192,7 @@ fn scanner_loop(
 ) {
     crate::concurrency::set_current_thread_nice(15);
     let mut cache_slot: Option<(PathBuf, CacheDb)> = None;
+    let mut failed_probes: HashMap<PathBuf, (u64, u64)> = HashMap::new();
     while let Ok(command) = cmd_rx.recv() {
         match command {
             ScanCommand::Shutdown => break,
@@ -214,6 +215,7 @@ fn scanner_loop(
                     &sources,
                     &known,
                     &HashSet::new(),
+                    &mut failed_probes,
                     tracker_engine,
                     &active_generation,
                     &evt_tx,
@@ -286,6 +288,7 @@ fn scanner_loop(
                         &sources,
                         &known,
                         &missing_sid_durations,
+                        &mut failed_probes,
                         tracker_engine,
                         &active_generation,
                         &evt_tx,
@@ -310,83 +313,83 @@ fn scanner_loop(
     }
 }
 
-fn flush_probe_batch(
-    candidates: &[(PathBuf, u64, u64)],
+fn resolve_scan_engine(fallback: TrackerEngineChoice) -> TrackerEngineChoice {
+    // Use a reentrant backend for background scanning so replayer global-state
+    // locks never stall the scanner or cause unrelated formats to be skipped.
+    let available = crate::audio::registry::available_tracker_engines();
+    if available.contains(&TrackerEngineChoice::OpenMpt) {
+        TrackerEngineChoice::OpenMpt
+    } else if available.contains(&TrackerEngineChoice::LibXmp) {
+        TrackerEngineChoice::LibXmp
+    } else {
+        fallback
+    }
+}
+
+fn flush_worker_entries(
+    entries: &mut Vec<LibraryEntry>,
     generation: u64,
-    tracker_engine: TrackerEngineChoice,
-    chip_cache: &crate::audio::chip::ChipScanCache,
     active_generation: &AtomicU64,
     evt_tx: &Sender<ScanEvent>,
-    cache_db: Option<&mut CacheDb>,
+    cache_db: &Mutex<Option<&mut CacheDb>>,
 ) {
-    if candidates.is_empty() || active_generation.load(Ordering::Acquire) != generation {
+    if entries.is_empty() || active_generation.load(Ordering::Acquire) != generation {
+        entries.clear();
         return;
     }
-    let workers = thread::available_parallelism()
-        .map_or(2, |n| n.get())
-        .clamp(1, 4)
-        .min(candidates.len());
-    let entries = if workers <= 1 {
-        let mut entries = Vec::with_capacity(candidates.len());
-        for (path, size, mtime_secs) in candidates {
-            if active_generation.load(Ordering::Acquire) != generation {
-                return;
-            }
-            if let Some(entry) =
-                probe_entry(path, *size, *mtime_secs, tracker_engine, chip_cache, || {
-                    active_generation.load(Ordering::Acquire) == generation
-                })
-            {
-                entries.push(entry);
-            }
+    let batch = std::mem::take(entries);
+    if let Ok(mut guard) = cache_db.lock()
+        && let Some(db) = guard.as_deref_mut()
+        && let Err(err) = db.upsert_batch(&batch)
+    {
+        log::warn!("Failed to persist scanned library batch: {err}");
+    }
+    let _ = evt_tx.send(ScanEvent::Batch {
+        generation,
+        entries: batch,
+    });
+}
+
+struct WorkerState<'a, 'db> {
+    generation: u64,
+    active_generation: &'a AtomicU64,
+    evt_tx: &'a Sender<ScanEvent>,
+    cache_db: &'a Mutex<Option<&'db mut CacheDb>>,
+    new_failed: &'a Mutex<Vec<(PathBuf, u64, u64)>>,
+    entries: Vec<LibraryEntry>,
+    failed: Vec<(PathBuf, u64, u64)>,
+}
+
+impl WorkerState<'_, '_> {
+    fn push_entry(&mut self, entry: LibraryEntry) {
+        self.entries.push(entry);
+        if self.entries.len() >= WORKER_BATCH_SIZE {
+            flush_worker_entries(
+                &mut self.entries,
+                self.generation,
+                self.active_generation,
+                self.evt_tx,
+                self.cache_db,
+            );
         }
-        entries
-    } else {
-        let next_idx = AtomicUsize::new(0);
-        let out = Mutex::new(Vec::with_capacity(candidates.len()));
-        thread::scope(|scope| {
-            for _ in 0..workers {
-                scope.spawn(|| {
-                    loop {
-                        if active_generation.load(Ordering::Acquire) != generation {
-                            break;
-                        }
-                        let idx = next_idx.fetch_add(1, Ordering::Relaxed);
-                        let Some((path, size, mtime_secs)) = candidates.get(idx) else {
-                            break;
-                        };
-                        if let Some(entry) = probe_entry(
-                            path,
-                            *size,
-                            *mtime_secs,
-                            tracker_engine,
-                            chip_cache,
-                            || active_generation.load(Ordering::Acquire) == generation,
-                        ) && let Ok(mut guard) = out.lock()
-                        {
-                            guard.push(entry);
-                        }
-                    }
-                });
-            }
-        });
-        if active_generation.load(Ordering::Acquire) != generation {
-            return;
-        }
-        out.lock()
-            .map(|mut guard| std::mem::take(&mut *guard))
-            .unwrap_or_default()
-    };
-    if !entries.is_empty() && active_generation.load(Ordering::Acquire) == generation {
-        if let Some(db) = cache_db
-            && let Err(err) = db.upsert_batch(&entries)
+    }
+}
+
+impl Drop for WorkerState<'_, '_> {
+    fn drop(&mut self) {
+        flush_worker_entries(
+            &mut self.entries,
+            self.generation,
+            self.active_generation,
+            self.evt_tx,
+            self.cache_db,
+        );
+        if !self.failed.is_empty()
+            && self.active_generation.load(Ordering::Acquire) == self.generation
+            && let Ok(mut guard) = self.new_failed.lock()
         {
-            log::warn!("Failed to persist scanned library batch: {err}");
+            guard.extend(self.failed.drain(..));
         }
-        let _ = evt_tx.send(ScanEvent::Batch {
-            generation,
-            entries,
-        });
     }
 }
 
@@ -396,113 +399,151 @@ fn run_scan(
     sources: &[LibrarySource],
     known: &HashMap<PathBuf, (u64, u64)>,
     missing_sid_durations: &HashSet<PathBuf>,
+    failed_probes: &mut HashMap<PathBuf, (u64, u64)>,
     tracker_engine: TrackerEngineChoice,
     active_generation: &AtomicU64,
     evt_tx: &Sender<ScanEvent>,
-    mut cache_db: Option<&mut CacheDb>,
+    cache_db: Option<&mut CacheDb>,
 ) {
-    let mut seen_paths = HashSet::new();
-    let mut candidates: Vec<(PathBuf, u64, u64)> = Vec::with_capacity(BATCH_SIZE);
-    let mut scanned = 0_usize;
+    let seen_paths = Mutex::new(HashSet::new());
+    let scanned = AtomicUsize::new(0);
     let mut first_error: Option<String> = None;
     let chip_cache = crate::audio::chip::ChipScanCache::default();
+    let scan_engine = resolve_scan_engine(tracker_engine);
+    let workers = thread::available_parallelism()
+        .map_or(2, |n| n.get())
+        .clamp(1, 4);
+    let cache_db = Mutex::new(cache_db);
+    let new_failed: Mutex<Vec<(PathBuf, u64, u64)>> = Mutex::new(Vec::new());
 
-    for source in sources {
-        if active_generation.load(Ordering::SeqCst) != generation {
-            return;
-        }
-        let root = match source.path.on_host(None) {
-            Ok(Some(path)) => path,
-            Ok(None) => continue,
-            Err(error) => {
-                if first_error.is_none() {
-                    first_error = Some(error.to_string());
-                }
-                continue;
-            }
-        };
+    {
+        let seen_paths_ref = &seen_paths;
+        let scanned_ref = &scanned;
+        let chip_cache_ref = &chip_cache;
+        let cache_db_ref = &cache_db;
+        let new_failed_ref = &new_failed;
+        let failed_snapshot: &HashMap<PathBuf, (u64, u64)> = failed_probes;
 
-        let mut walker = WalkDir::new(&root).follow_links(true);
-        if !source.recursive {
-            walker = walker.max_depth(1);
-        }
-
-        for entry in walker {
+        for source in sources {
             if active_generation.load(Ordering::SeqCst) != generation {
                 return;
             }
-            let entry = match entry {
-                Ok(entry) => entry,
+            let root = match source.path.on_host(None) {
+                Ok(Some(path)) => path,
+                Ok(None) => continue,
                 Err(error) => {
-                    if error.depth() == 0 && first_error.is_none() {
-                        first_error = Some(format!("{}: {error}", root.display()));
+                    if first_error.is_none() {
+                        first_error = Some(error.to_string());
                     }
                     continue;
                 }
             };
-            if !entry.file_type().is_file() || !is_supported_extension(entry.path()) {
-                continue;
-            }
-            if seen_paths.len() >= MAX_LIBRARY_ENTRIES {
-                break;
-            }
-            let Ok(meta) = entry.metadata() else {
-                continue;
-            };
-            let path = entry.into_path();
-            if !seen_paths.insert(path.clone()) {
-                continue;
-            }
-            scanned += 1;
-            if scanned.is_multiple_of(64) {
-                let _ = evt_tx.send(ScanEvent::Progress {
-                    generation,
-                    scanned,
-                });
-            }
-
-            let size = meta.len();
-            if size > MAX_FILE_BYTES {
-                continue;
-            }
-            let mtime_secs = meta.modified().map(mtime_to_secs).unwrap_or(0);
-            let size_mtime_match = known.get(&path) == Some(&(size, mtime_secs));
-            let needs_hvsc_backfill = size_mtime_match
-                && missing_sid_durations.contains(&path)
-                && chip_cache.has_songlengths(&path);
-            if size_mtime_match && !needs_hvsc_backfill {
+            if let Err(error) = std::fs::metadata(&root) {
+                if first_error.is_none() {
+                    first_error = Some(format!("{}: {error}", root.display()));
+                }
                 continue;
             }
 
-            candidates.push((path, size, mtime_secs));
-            if candidates.len() >= BATCH_SIZE {
-                flush_probe_batch(
-                    &candidates,
+            let mut builder = WalkBuilder::new(&root);
+            builder
+                .standard_filters(false)
+                .follow_links(true)
+                .threads(workers);
+            if !source.recursive {
+                builder.max_depth(Some(1));
+            }
+
+            builder.build_parallel().run(|| {
+                crate::concurrency::set_current_thread_nice(15);
+                let mut worker = WorkerState {
                     generation,
-                    tracker_engine,
-                    &chip_cache,
                     active_generation,
                     evt_tx,
-                    cache_db.as_deref_mut(),
-                );
-                candidates.clear();
-            }
+                    cache_db: cache_db_ref,
+                    new_failed: new_failed_ref,
+                    entries: Vec::with_capacity(WORKER_BATCH_SIZE),
+                    failed: Vec::new(),
+                };
+                Box::new(move |entry| {
+                    if active_generation.load(Ordering::Acquire) != generation {
+                        return WalkState::Quit;
+                    }
+                    let Ok(entry) = entry else {
+                        return WalkState::Continue;
+                    };
+                    if !entry.file_type().is_some_and(|ft| ft.is_file())
+                        || !is_supported_extension(entry.path())
+                    {
+                        return WalkState::Continue;
+                    }
+                    let Ok(meta) = entry.metadata() else {
+                        return WalkState::Continue;
+                    };
+                    let path = entry.into_path();
+                    {
+                        let Ok(mut seen) = seen_paths_ref.lock() else {
+                            return WalkState::Quit;
+                        };
+                        if seen.len() >= MAX_LIBRARY_ENTRIES {
+                            return WalkState::Quit;
+                        }
+                        if !seen.insert(path.clone()) {
+                            return WalkState::Continue;
+                        }
+                    }
+                    let count = scanned_ref.fetch_add(1, Ordering::Relaxed) + 1;
+                    if count.is_multiple_of(64) {
+                        let _ = evt_tx.send(ScanEvent::Progress {
+                            generation,
+                            scanned: count,
+                        });
+                    }
+
+                    let size = meta.len();
+                    if size > MAX_FILE_BYTES {
+                        return WalkState::Continue;
+                    }
+                    let mtime_secs = meta.modified().map(mtime_to_secs).unwrap_or(0);
+                    let size_mtime_match = known.get(&path) == Some(&(size, mtime_secs));
+                    let needs_hvsc_backfill = size_mtime_match
+                        && missing_sid_durations.contains(&path)
+                        && chip_cache_ref.has_songlengths(&path);
+                    if size_mtime_match && !needs_hvsc_backfill {
+                        return WalkState::Continue;
+                    }
+                    if failed_snapshot.get(&path) == Some(&(size, mtime_secs)) {
+                        return WalkState::Continue;
+                    }
+
+                    match probe_entry(&path, size, mtime_secs, scan_engine, chip_cache_ref, || {
+                        active_generation.load(Ordering::Acquire) == generation
+                    }) {
+                        Some(entry) => worker.push_entry(entry),
+                        None if active_generation.load(Ordering::Acquire) == generation => {
+                            worker.failed.push((path, size, mtime_secs));
+                        }
+                        None => return WalkState::Quit,
+                    }
+                    WalkState::Continue
+                })
+            });
         }
     }
 
     if active_generation.load(Ordering::SeqCst) != generation {
         return;
     }
-    flush_probe_batch(
-        &candidates,
-        generation,
-        tracker_engine,
-        &chip_cache,
-        active_generation,
-        evt_tx,
-        cache_db.as_deref_mut(),
-    );
-    if let Some(db) = cache_db
+    let seen_paths = seen_paths
+        .into_inner()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Ok(mut newly_failed) = new_failed.into_inner() {
+        for (path, size, mtime_secs) in newly_failed.drain(..) {
+            failed_probes.insert(path, (size, mtime_secs));
+        }
+    }
+    failed_probes.retain(|p, _| seen_paths.contains(p));
+    if let Ok(Some(db)) = cache_db.into_inner()
         && let Err(err) = db.prune_not_in(&seen_paths)
     {
         log::warn!("Failed to prune stale library cache entries: {err}");
@@ -518,7 +559,7 @@ fn probe_entry(
     path: &Path,
     size: u64,
     mtime_secs: u64,
-    tracker_engine: TrackerEngineChoice,
+    scan_engine: TrackerEngineChoice,
     chip_cache: &crate::audio::chip::ChipScanCache,
     mut continue_fn: impl FnMut() -> bool,
 ) -> Option<LibraryEntry> {
@@ -549,7 +590,8 @@ fn probe_entry(
 
     if is_midi_extension(path) {
         let bytes = read::read_bounded_regular(path, smf::MIDI_LIMIT).ok()?;
-        let parsed = smf::parse_smf(&bytes, &mut continue_fn).ok()?;
+        let smf_bytes = crate::audio::midi::containers::normalize_to_smf(&bytes);
+        let parsed = smf::parse_smf(&smf_bytes, &mut continue_fn).ok()?;
         let secs = smf::walk_timed_events(&parsed, continue_fn, |_, _, _| {}).ok();
         let duration = secs
             .filter(|value| value.is_finite() && *value >= 0.0)
@@ -558,10 +600,16 @@ fn probe_entry(
             .file_stem()
             .map(|stem| stem.to_string_lossy().into_owned())
             .unwrap_or_default();
+        let fmt = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_uppercase())
+            .filter(|e| matches!(e.as_str(), "MUS" | "XMI" | "HMI" | "HMP" | "RMI" | "KAR"))
+            .unwrap_or_else(|| "MID".to_owned());
         return Some(LibraryEntry::new(
             path.to_path_buf(),
             title,
-            "MID".to_owned(),
+            fmt,
             16,
             duration,
             size,
@@ -569,24 +617,8 @@ fn probe_entry(
         ));
     }
 
-    // Use a reentrant backend for background scanning so replayer global-state
-    // locks never stall the scanner or cause unrelated formats to be skipped.
-    let scan_engine = if crate::audio::registry::available_tracker_engines()
-        .contains(&TrackerEngineChoice::OpenMpt)
-    {
-        TrackerEngineChoice::OpenMpt
-    } else if crate::audio::registry::available_tracker_engines()
-        .contains(&TrackerEngineChoice::LibXmp)
-    {
-        TrackerEngineChoice::LibXmp
-    } else {
-        tracker_engine
-    };
-
-    let bytes = read::read_bounded_regular(path, MAX_FILE_BYTES).ok();
-    if let Some(bytes) = bytes.as_deref()
-        && let Some(meta) = crate::audio::registry::probe_tracker_metadata(bytes)
-    {
+    let bytes = read::read_bounded_regular(path, MAX_FILE_BYTES).ok()?;
+    if let Some(meta) = crate::audio::registry::probe_tracker_metadata(&bytes) {
         let duration = meta
             .extra
             .duration_seconds
@@ -607,7 +639,10 @@ fn probe_entry(
         ));
     }
 
-    if let Ok(mut tracker) = Tracker::load_with_engine(path, 48_000, scan_engine) {
+    let file_name = path.file_name().and_then(|s| s.to_str());
+    if let Ok(mut tracker) =
+        Tracker::load_bytes_with_engine(&bytes, file_name, 48_000, scan_engine)
+    {
         let meta = tracker.metadata().clone();
         let duration = tracker
             .duration_seconds()
@@ -629,7 +664,6 @@ fn probe_entry(
         ));
     }
 
-    let bytes = bytes?;
     let parsed = modtrak_audio_core::format_info::parse_tracker_headers(&bytes)?;
     let duration = parsed
         .extra
@@ -729,9 +763,19 @@ impl LibraryWatcher {
 fn watcher_loop(cmd_rx: Receiver<WatchCommand>, dirty_cb: Arc<AtomicBool>) {
     let mut watcher: Option<RecommendedWatcher> =
         notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-            if let Ok(event) = event
-                && !matches!(event.kind, EventKind::Access(_))
-            {
+            let Ok(event) = event else {
+                return;
+            };
+            if matches!(event.kind, EventKind::Access(_)) {
+                return;
+            }
+            let relevant = event.paths.is_empty()
+                || matches!(event.kind, EventKind::Remove(_))
+                || event
+                    .paths
+                    .iter()
+                    .any(|p| is_supported_extension(p) || p.is_dir());
+            if relevant {
                 dirty_cb.store(true, Ordering::Release);
             }
         })

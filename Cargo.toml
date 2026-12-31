@@ -93,6 +93,7 @@ rand = "0.9"
 tempfile = "3"
 shlex = "2"
 walkdir = "2"
+ignore = "0.4"
 notify = "9"
 clap = { version = "4", features = ["derive", "env"] }
 clap_complete = "4"
