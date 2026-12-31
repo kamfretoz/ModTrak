@@ -755,7 +755,7 @@ pub struct OplChipBackend {
     metadata: ChipMetadata,
     regs: [u8; 256],
     muted: [bool; OPL_CHANNELS],
-    scopes: [[f32; CHANNEL_SCOPE_SAMPLES]; OPL_CHANNELS],
+    scopes: Vec<[f32; CHANNEL_SCOPE_SAMPLES]>,
     phases: [f32; OPL_CHANNELS],
 }
 
@@ -799,7 +799,7 @@ impl OplChipBackend {
             metadata,
             regs: [0; 256],
             muted: [false; OPL_CHANNELS],
-            scopes: [[0.0; CHANNEL_SCOPE_SAMPLES]; OPL_CHANNELS],
+            scopes: vec![[0.0; CHANNEL_SCOPE_SAMPLES]; OPL_CHANNELS],
             phases: [0.0; OPL_CHANNELS],
         })
     }

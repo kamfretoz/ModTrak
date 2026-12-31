@@ -34,7 +34,7 @@ fn map_expansion(exp: oxideav_nsf::ExpansionChips) -> Option<NesExpansion> {
 }
 
 pub struct NesChipBackend {
-    player: NsfPlayer,
+    player: Box<NsfPlayer>,
     header: NsfHeader,
     metadata: ChipMetadata,
     sample_rate: u32,
@@ -60,7 +60,7 @@ impl NesChipBackend {
             return Err(ChipBackendError::InvalidFile);
         }
         let header = parse_nsf(bytes).map_err(|_| ChipBackendError::InvalidFile)?;
-        let mut player = NsfPlayer::new(header.clone(), sample_rate);
+        let mut player = Box::new(NsfPlayer::new(header.clone(), sample_rate));
         let default_subsong = usize::from(header.starting_song.saturating_sub(1))
             .min(usize::from(header.total_songs.max(1)).saturating_sub(1));
         player.start_song((default_subsong + 1) as u8);
@@ -133,7 +133,7 @@ impl NesChipBackend {
 
     fn reset_subsong(&mut self, index: usize) {
         self.subsong = index;
-        self.player = NsfPlayer::new(self.header.clone(), self.sample_rate);
+        *self.player = NsfPlayer::new(self.header.clone(), self.sample_rate);
         self.player.start_song((index + 1) as u8);
         self.player.bus.apu.mute_mask = self.mute_mask;
         self.rendered_frames = 0;

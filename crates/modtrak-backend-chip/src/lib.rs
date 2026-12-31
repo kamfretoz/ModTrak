@@ -71,6 +71,13 @@ fn looks_like_ym_or_lha(bytes: &[u8]) -> bool {
     bytes.len() >= 7 && &bytes[2..5] == b"-lh"
 }
 
+#[inline(never)]
+fn open_boxed<T: ChipBackend + Send + 'static>(
+    build: impl FnOnce() -> Result<T, ChipBackendError>,
+) -> Result<Box<dyn ChipBackend + Send>, ChipBackendError> {
+    Ok(Box::new(build()?))
+}
+
 pub fn open_chip_bytes(
     path_hint: Option<&Path>,
     bytes: &[u8],
@@ -82,18 +89,20 @@ pub fn open_chip_bytes(
         return Err(ChipBackendError::InvalidFile);
     }
     if bytes.len() >= 4 && matches!(&bytes[0..4], b"PSID" | b"RSID") {
-        let mut sid = SidChipBackend::from_bytes(
-            bytes,
-            sample_rate,
-            duration_override,
-            sid_silence_timeout_secs,
-        )?;
-        if let Some(path) = path_hint
-            && let Some(durations) = hvsc::lookup_songlengths_by_path(path, bytes)
-        {
-            sid.apply_hvsc_songlengths(&durations);
-        }
-        return Ok(Box::new(sid));
+        return open_boxed(|| {
+            let mut sid = SidChipBackend::from_bytes(
+                bytes,
+                sample_rate,
+                duration_override,
+                sid_silence_timeout_secs,
+            )?;
+            if let Some(path) = path_hint
+                && let Some(durations) = hvsc::lookup_songlengths_by_path(path, bytes)
+            {
+                sid.apply_hvsc_songlengths(&durations);
+            }
+            Ok(sid)
+        });
     }
 
     let ext = extension_lower(path_hint);
@@ -102,7 +111,7 @@ pub fn open_chip_bytes(
             .get(0..4)
             .is_some_and(|m| matches!(m, b"THX\0" | b"THX\x01" | b"HVL\0" | b"HVL\x01"))
     {
-        return Ok(Box::new(HvlChipBackend::from_bytes(bytes, sample_rate)?));
+        return open_boxed(|| HvlChipBackend::from_bytes(bytes, sample_rate));
     }
     if matches!(ext.as_deref(), Some("dro" | "cmf" | "hsc" | "rad" | "wlf"))
         || bytes.get(0..8) == Some(b"DBRAWOPL")
@@ -119,58 +128,51 @@ pub fn open_chip_bytes(
                 "rad"
             }
         });
-        return Ok(Box::new(OplChipBackend::from_bytes(
-            fmt_ext,
-            bytes,
-            sample_rate,
-        )?));
+        return open_boxed(|| OplChipBackend::from_bytes(fmt_ext, bytes, sample_rate));
     }
     if matches!(ext.as_deref(), Some("vgm" | "vgz")) || is_vgm_bytes(bytes) {
-        return Ok(Box::new(VgmChipBackend::from_bytes(bytes, sample_rate)?));
+        return open_boxed(|| VgmChipBackend::from_bytes(bytes, sample_rate));
     }
     if matches!(ext.as_deref(), Some("zsm")) || is_zsm_bytes(bytes) {
-        return Ok(Box::new(ZsmChipBackend::from_bytes(bytes, sample_rate)?));
+        return open_boxed(|| ZsmChipBackend::from_bytes(bytes, sample_rate));
     }
     if matches!(ext.as_deref(), Some("nsf" | "nsfe")) || is_nsf_bytes(bytes) {
-        return Ok(Box::new(NesChipBackend::from_bytes(bytes, sample_rate)?));
+        return open_boxed(|| NesChipBackend::from_bytes(bytes, sample_rate));
     }
     if matches!(ext.as_deref(), Some("spc")) || is_spc_bytes(bytes) {
-        return Ok(Box::new(SnesChipBackend::from_bytes(bytes, sample_rate)?));
+        return open_boxed(|| SnesChipBackend::from_bytes(bytes, sample_rate));
     }
     if matches!(ext.as_deref(), Some("gbs")) || is_gbs_bytes(bytes) {
-        return Ok(Box::new(GbsChipBackend::from_bytes(bytes, sample_rate)?));
+        return open_boxed(|| GbsChipBackend::from_bytes(bytes, sample_rate));
     }
     if matches!(ext.as_deref(), Some("sndh")) {
-        return Ok(Box::new(SndhChipBackend::from_bytes(bytes, sample_rate)?));
+        return open_boxed(|| SndhChipBackend::from_bytes(bytes, sample_rate));
     }
     if matches!(ext.as_deref(), Some("psg" | "vtx" | "ay" | "pt3")) || is_ay_format_bytes(bytes) {
-        return Ok(Box::new(AyChipBackend::from_bytes(bytes, sample_rate)?));
+        return open_boxed(|| AyChipBackend::from_bytes(bytes, sample_rate));
     }
     if matches!(ext.as_deref(), Some("sap")) || is_sap_bytes(bytes) {
-        return Ok(Box::new(SapChipBackend::from_bytes(bytes, sample_rate)?));
+        return open_boxed(|| SapChipBackend::from_bytes(bytes, sample_rate));
     }
     if matches!(ext.as_deref(), Some("hes")) || is_hes_bytes(bytes) {
-        return Ok(Box::new(HesChipBackend::from_bytes(bytes, sample_rate)?));
+        return open_boxed(|| HesChipBackend::from_bytes(bytes, sample_rate));
     }
     if matches!(ext.as_deref(), Some("fur")) || is_furnace_bytes(bytes) {
-        return Ok(Box::new(FurnaceChipBackend::from_bytes(bytes, sample_rate)?));
+        return open_boxed(|| FurnaceChipBackend::from_bytes(bytes, sample_rate));
     }
     if matches!(ext.as_deref(), Some("tfx" | "mdat" | "fc" | "fc13" | "fc14"))
         || is_amiga_custom_bytes(bytes)
     {
-        return Ok(Box::new(AmigaCustomBackend::from_bytes(
-            path_hint,
-            bytes,
-            sample_rate,
-        )?));
+        return open_boxed(|| AmigaCustomBackend::from_bytes(path_hint, bytes, sample_rate));
     }
     if matches!(ext.as_deref(), Some("ym")) || looks_like_ym_or_lha(bytes) {
-        return Ok(Box::new(YmChipBackend::from_bytes(bytes, sample_rate)?));
+        return open_boxed(|| YmChipBackend::from_bytes(bytes, sample_rate));
     }
-    if is_sndh_data(bytes)
-        && let Ok(sndh) = SndhChipBackend::from_bytes(bytes, sample_rate)
-    {
-        return Ok(Box::new(sndh));
+    if is_sndh_data(bytes) {
+        let sndh = open_boxed(|| SndhChipBackend::from_bytes(bytes, sample_rate));
+        if sndh.is_ok() {
+            return sndh;
+        }
     }
 
     Err(ChipBackendError::UnsupportedFormat)

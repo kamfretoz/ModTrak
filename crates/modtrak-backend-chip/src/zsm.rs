@@ -430,7 +430,7 @@ pub struct ZsmChipBackend {
     finished: bool,
     muted: [bool; MAX_CHIP_VOICES],
     fm_regs: [u8; 256],
-    scopes: [[f32; CHANNEL_SCOPE_SAMPLES]; MAX_CHIP_VOICES],
+    scopes: Vec<[f32; CHANNEL_SCOPE_SAMPLES]>,
 }
 
 impl ZsmChipBackend {
@@ -507,7 +507,7 @@ impl ZsmChipBackend {
             finished: false,
             muted: [false; MAX_CHIP_VOICES],
             fm_regs: [0; 256],
-            scopes: [[0.0; CHANNEL_SCOPE_SAMPLES]; MAX_CHIP_VOICES],
+            scopes: vec![[0.0; CHANNEL_SCOPE_SAMPLES]; MAX_CHIP_VOICES],
         })
     }
 
@@ -521,7 +521,9 @@ impl ZsmChipBackend {
         self.rendered_frames = 0;
         self.finished = false;
         self.fm_regs = [0; 256];
-        self.scopes = [[0.0; CHANNEL_SCOPE_SAMPLES]; MAX_CHIP_VOICES];
+        for scope in &mut self.scopes {
+            scope.fill(0.0);
+        }
     }
 
     /// Processes ZSM stream commands until a tick delay (`pending_ticks > 0`) or EOF.

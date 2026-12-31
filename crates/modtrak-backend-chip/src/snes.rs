@@ -191,7 +191,7 @@ pub struct SnesChipBackend {
     live_brr_sources: [u8; 8],
     live_brr_start_addrs: [u16; 8],
     live_brr_loop_addrs: [u16; 8],
-    voice_scopes: [[f32; CHANNEL_SCOPE_SAMPLES]; 8],
+    voice_scopes: Vec<[f32; CHANNEL_SCOPE_SAMPLES]>,
     prev_l: f32,
     prev_r: f32,
     curr_l: f32,
@@ -295,7 +295,7 @@ impl SnesChipBackend {
             live_brr_sources,
             live_brr_start_addrs,
             live_brr_loop_addrs,
-            voice_scopes: [[0.0; CHANNEL_SCOPE_SAMPLES]; 8],
+            voice_scopes: vec![[0.0; CHANNEL_SCOPE_SAMPLES]; 8],
             prev_l: 0.0,
             prev_r: 0.0,
             curr_l: 0.0,
@@ -398,7 +398,9 @@ impl SnesChipBackend {
         self.phase = 0.0;
         self.primed = false;
         self.rendered_frames = 0;
-        self.voice_scopes = [[0.0; CHANNEL_SCOPE_SAMPLES]; 8];
+        for scope in &mut self.voice_scopes {
+            scope.fill(0.0);
+        }
     }
 }
 
