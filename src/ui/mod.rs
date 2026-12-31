@@ -689,7 +689,7 @@ pub fn render_at(frame: &mut Frame<'_>, app: &mut App, now: Instant) {
             }
             if signal == player::SignalStatus::Playing
                 && let Some(view) = app.timeline.viewport.as_ref()
-                && let Some(cursor) = view.audible
+                && let Some(cursor) = app.timeline.audible_cursor.or(view.audible)
             {
                 let cells = view
                     .rows
@@ -1616,6 +1616,7 @@ fn render_timeline_tab(
                 midi_backend,
                 soundfont_info: app.soundfont_info.as_ref(),
                 cached_viewports: &app.timeline.viewport_cache,
+                audible_cursor: app.timeline.audible_cursor,
                 gfx: gfx_target.as_mut(),
             },
         );

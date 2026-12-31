@@ -8,7 +8,7 @@ use std::{
 use crate::audio::tracker::CHANNEL_SCOPE_SAMPLES;
 use ratatui::{
     Frame,
-    layout::{Constraint, Layout, Rect},
+    layout::Rect,
     style::{Color, Modifier, Style},
 };
 
@@ -85,10 +85,10 @@ pub(super) struct TrackerRenderContext<'a, 'g> {
 }
 
 pub(super) fn format_has_volume_column(format_short: &str) -> bool {
-    !matches!(
-        format_short.to_ascii_uppercase().as_str(),
-        "MOD" | "M15" | "STK" | "NST"
-    )
+    !(format_short.eq_ignore_ascii_case("MOD")
+        || format_short.eq_ignore_ascii_case("M15")
+        || format_short.eq_ignore_ascii_case("STK")
+        || format_short.eq_ignore_ascii_case("NST"))
 }
 
 /// Per-channel width bounds `(min, ideal, flex_max)` derived from active fields.
@@ -1160,7 +1160,7 @@ fn find_order_pattern(view: &TrackerViewport, order_idx: usize) -> Option<usize>
 
 fn resolve_order_source<'a>(
     view: &'a TrackerViewport,
-    cached: &'a [TrackerViewport],
+    cached: &'a [std::sync::Arc<TrackerViewport>],
     order_idx: usize,
 ) -> Option<OrderSource<'a>> {
     if order_idx == view.request.order {
@@ -1210,7 +1210,7 @@ fn lookup_order_row(
 /// fallback only when the entire song has fewer rows than `height`.
 fn build_row_stream<'a>(
     view: &'a TrackerViewport,
-    cached: &'a [TrackerViewport],
+    cached: &'a [std::sync::Arc<TrackerViewport>],
     selected_order: usize,
     selected_row: usize,
     height: usize,
@@ -2002,7 +2002,10 @@ fn render_channel_scope_strip(
     let scope_h = 2u16;
     line(frame, area, 1, *y_cursor, "SCOPE", MUTED, ascii);
     let strip_rect = Rect::new(area.x, area.y + *y_cursor, strip_w, scope_h);
-    let mut kitty_slots: Vec<(Rect, [f32; 224], usize, bool, bool)> = Vec::new();
+    type StripSlot = (Rect, [f32; 224], usize, bool, bool);
+    thread_local! {
+        static STRIP_SLOTS: RefCell<Vec<StripSlot>> = const { RefCell::new(Vec::new()) };
+    }
     let mut kitty_hasher = DefaultHasher::new();
     let use_kitty = !ascii && ctx.gfx.is_some();
     if use_kitty {
@@ -2015,6 +2018,10 @@ fn render_channel_scope_strip(
         )
             .hash(&mut kitty_hasher);
     }
+
+    STRIP_SLOTS.with(|slots_cell| {
+        let mut kitty_slots = slots_cell.borrow_mut();
+        kitty_slots.clear();
 
     for (col_idx, &channel) in channels.iter().enumerate() {
         let (x, ch_w) = channel_cols[col_idx];
@@ -2098,7 +2105,7 @@ fn render_channel_scope_strip(
                 let cw = u32::from(target.cell_px.width);
                 let ch_px = u32::from(target.cell_px.height);
                 let zero_col = Rgba::with_alpha(tc.divider, 90);
-                for (rect, trig, trig_len, muted, selected) in &kitty_slots {
+                for (rect, trig, trig_len, muted, selected) in kitty_slots.iter() {
                     let x0 = u32::from(rect.x.saturating_sub(strip_rect.x)) * cw;
                     let y0 = u32::from(rect.y.saturating_sub(strip_rect.y)) * ch_px;
                     let w = u32::from(rect.width) * cw;
@@ -2138,6 +2145,7 @@ fn render_channel_scope_strip(
             rgba,
         });
     }
+    });
 
     *y_cursor += scope_h;
     let h_rule = if ascii { "-" } else { "─" };
@@ -2241,10 +2249,7 @@ fn render_workspace_pane(
         let bot_y = div_y + 1;
         let bot_h = bottom_y.saturating_sub(bot_y);
 
-        let top_rect = Rect::new(area.x + pane_left, area.y + top_y, inner_w, top_h);
-        let [_, right_col] =
-            Layout::horizontal([Constraint::Percentage(46), Constraint::Fill(1)]).areas(top_rect);
-        let split_x = right_col.x.saturating_sub(area.x);
+        let split_x = pane_left.saturating_add(((u32::from(inner_w) * 46) / 100) as u16);
 
         let left_w = split_x.saturating_sub(pane_left + 1);
         render_active_voices(
@@ -3159,7 +3164,11 @@ mod tests {
         let v0 = fake_viewport(0, 10, 3, 64);
         let v1 = fake_viewport(1, 11, 3, 64);
         let v2 = fake_viewport(2, 12, 3, 64);
-        let cache = [v0.clone(), v1.clone(), v2.clone()];
+        let cache = [
+            std::sync::Arc::new(v0.clone()),
+            std::sync::Arc::new(v1.clone()),
+            std::sync::Arc::new(v2.clone()),
+        ];
 
         // Start of song: clamped at Order 0 Row 0, filled downward by Order 1.
         let start = build_row_stream(&v0, &cache, 0, 0, 120);

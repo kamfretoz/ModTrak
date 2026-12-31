@@ -136,6 +136,9 @@ fn push_chip_history(state: &mut TimelineState, tele: &ChipTelemetry) {
         state.chip_history_last = None;
         state.chip_history_chip = tele.chip_name.clone();
     }
+    if !state.chip_tele_live && !state.chip_history.is_empty() {
+        return;
+    }
     let now = Instant::now();
     if let Some(last) = state.chip_history_last
         && now.duration_since(last).as_millis() < 65
@@ -275,22 +278,23 @@ fn render_voice_scopes(
     }
     let cols = count.min(4);
     let rows_needed = count.div_ceil(cols);
-    let row_constraints = vec![Constraint::Ratio(1, rows_needed as u32); rows_needed];
-    let row_rects = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints(row_constraints)
-        .split(area);
+    let base_row_h = area.height / rows_needed as u16;
+    let rem_row_h = area.height % rows_needed as u16;
 
     let mut voice_idx = 0usize;
-    for row_rect in row_rects.iter() {
+    let mut cur_y = area.y;
+    for r in 0..rows_needed {
+        let row_h = base_row_h + u16::from((r as u16) < rem_row_h);
         let in_row = (count - voice_idx).min(cols);
-        let col_constraints = vec![Constraint::Ratio(1, in_row as u32); in_row];
-        let col_rects = Layout::default()
-            .direction(Direction::Horizontal)
-            .constraints(col_constraints)
-            .split(*row_rect);
+        let base_col_w = area.width / in_row as u16;
+        let rem_col_w = area.width % in_row as u16;
+        let mut cur_x = area.x;
 
-        for cell in col_rects.iter() {
+        for c in 0..in_row {
+            let col_w = base_col_w + u16::from((c as u16) < rem_col_w);
+            let cell_rect = Rect::new(cur_x, cur_y, col_w, row_h);
+            cur_x = cur_x.saturating_add(col_w);
+            let cell = &cell_rect;
             if voice_idx >= count {
                 break;
             }
@@ -355,6 +359,7 @@ fn render_voice_scopes(
             draw_multirow_scope(frame, inner, &scopes[voice_idx], is_muted, fg, flags);
             voice_idx += 1;
         }
+        cur_y = cur_y.saturating_add(row_h);
     }
 }
 

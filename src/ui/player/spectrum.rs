@@ -1235,17 +1235,14 @@ fn draw_note_dots_playhead(
 
 fn draw_note_dots_waiting(buf: &mut Buffer, area: Rect, msg: &str, ascii: bool) {
     use crate::ui::chrome::ink_flag;
-    let clipped = if msg.len() > usize::from(area.width) {
-        &msg[..usize::from(area.width)]
-    } else {
-        msg
-    };
-    let x = area.x + area.width.saturating_sub(clipped.len() as u16) / 2;
+    let clipped = crate::ui::text::clip_ellipsis(msg, usize::from(area.width), ascii);
+    let w = u16::try_from(crate::ui::display_width(&clipped)).unwrap_or(area.width);
+    let x = area.x + area.width.saturating_sub(w) / 2;
     let y = area.y + area.height / 2;
     buf.set_stringn(
         x,
         y,
-        clipped,
+        &clipped,
         usize::from(area.width),
         Style::default().fg(ink_flag(ascii, MUTED)),
     );

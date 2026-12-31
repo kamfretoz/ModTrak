@@ -10,13 +10,20 @@ use ratatui::{
 use crate::{
     analysis::{
         analyzer::{BANDS, Levels},
-        chroma::{PITCH_NAMES, chroma_from_bands_db, detect_chord},
+        chroma::{PITCH_NAMES, detect_chord},
     },
     ui::{
         chrome::ink_flag,
         palette::{DIVIDER, ERROR, FOCUS, INFO, MUTED, PLAYING, TEXT, WARNING},
     },
 };
+
+/// All 52 white keys in A0..=C8 (MIDI 21..=108).
+const WHITE_KEYS_88: [u8; 52] = [
+    21, 23, 24, 26, 28, 29, 31, 33, 35, 36, 38, 40, 41, 43, 45, 47, 48, 50, 52, 53, 55, 57, 59,
+    60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81, 83, 84, 86, 88, 89, 91, 93, 95, 96, 98,
+    100, 101, 103, 105, 107, 108,
+];
 
 const CHANNEL_COLORS: [Color; 8] = [
     Color::Rgb(86, 211, 100),
@@ -60,8 +67,7 @@ pub(super) fn render_keyboard(
         }
     }
 
-    // Collect white keys in A0..=C8 (52 white keys total)
-    let all_whites: Vec<u8> = (21u8..=108).filter(|&n| !is_black_key(n)).collect();
+    let all_whites = &WHITE_KEYS_88;
     let max_white_cols = usize::from(area.width.saturating_sub(2) / 2).max(7);
     let (start_w, visible_whites) = if all_whites.len() <= max_white_cols {
         (0usize, all_whites.len())
@@ -164,8 +170,7 @@ pub(super) fn render_keyboard(
 pub(super) fn render_chromagram(
     buf: &mut Buffer,
     area: Rect,
-    bands_db: &[f32; BANDS],
-    sample_rate: u32,
+    chroma: &[f32; 12],
     key_estimate: Option<&str>,
     ascii: bool,
 ) {
@@ -173,8 +178,7 @@ pub(super) fn render_chromagram(
         return;
     }
     let ink = |c: Color| ink_flag(ascii, c);
-    let chroma = chroma_from_bands_db(bands_db, sample_rate);
-    let chord = detect_chord(&chroma);
+    let chord = detect_chord(chroma);
 
     let chord_text = match &chord {
         Some(c) => format!("Chord: {} ({:.0}%)", c.name, c.confidence * 100.0),
@@ -458,37 +462,55 @@ pub(super) fn render_demoscene(
         h * (0.75 + 0.18 * (t * 2.3 + 4.2 + treble * 2.0).sin()),
     ];
 
-    for row in 0..area.height {
-        let y = area.y + row;
-        let rf = row as f32;
-        let mut copper = 0.0_f32;
-        for &by in &bar_y {
-            let d = (rf - by).abs();
-            copper = copper.max((1.0 - d / (2.2 + bass * 2.5)).max(0.0));
+    let col_count = usize::from(area.width);
+    std::thread_local! {
+        static WAVE1_SCRATCH: std::cell::RefCell<Vec<f32>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    WAVE1_SCRATCH.with(|cell| {
+        let mut wave1_lut = cell.borrow_mut();
+        wave1_lut.clear();
+        wave1_lut.reserve(col_count);
+        for col in 0..col_count {
+            wave1_lut.push((col as f32 * 0.14 + t * 2.2).sin());
         }
-        for col in 0..area.width {
-            let x = area.x + col;
-            let cf = col as f32;
-            let wave1 = (cf * 0.14 + t * 2.2).sin();
+        let inv_copper_w = 1.0 / (2.2 + bass * 2.5);
+        let energy_scale = 0.45 + energy * 0.55;
+        let ramp_max = (ramp.len() - 1) as f32;
+
+        for row in 0..area.height {
+            let y = area.y + row;
+            let rf = row as f32;
+            let mut copper = 0.0_f32;
+            for &by in &bar_y {
+                let d = (rf - by).abs();
+                copper = copper.max((1.0 - d * inv_copper_w).max(0.0));
+            }
             let wave2 = (rf * 0.28 - t * 1.7 + mid * 3.0).cos();
-            let wave3 = ((cf * 0.09 + rf * 0.16) + t * 1.3).sin();
-            let plasma = ((wave1 + wave2 + wave3) / 3.0) * 0.5 + 0.5;
-            let intensity = (plasma * (0.45 + energy * 0.55) + copper * 0.75).clamp(0.0, 1.0);
-            let idx = ((intensity * (ramp.len() - 1) as f32).round() as usize)
-                .min(ramp.len() - 1);
-            let color = if ascii {
-                Color::Reset
-            } else {
-                let r = ((0.5 + 0.5 * (intensity * 5.0 + t * 0.6).sin()) * 255.0) as u8;
-                let g = ((0.5 + 0.5 * (intensity * 4.0 + 2.1 + copper * 2.0).sin()) * 255.0) as u8;
-                let b = ((0.5 + 0.5 * (intensity * 3.5 + 4.2 + treble * 2.0).cos()) * 255.0) as u8;
-                Color::Rgb(r, g, b)
-            };
-            if let Some(cell) = buf.cell_mut((x, y)) {
-                cell.set_char(ramp[idx]).set_fg(color);
+            let rf_phase = rf * 0.16 + t * 1.3;
+            let copper_term = copper * 0.75;
+            for col in 0..col_count {
+                let x = area.x + col as u16;
+                let wave1 = wave1_lut[col];
+                let wave3 = (col as f32 * 0.09 + rf_phase).sin();
+                let plasma = ((wave1 + wave2 + wave3) * (1.0 / 3.0)) * 0.5 + 0.5;
+                let intensity = (plasma * energy_scale + copper_term).clamp(0.0, 1.0);
+                let idx = ((intensity * ramp_max).round() as usize).min(ramp.len() - 1);
+                let color = if ascii {
+                    Color::Reset
+                } else {
+                    let r = ((0.5 + 0.5 * (intensity * 5.0 + t * 0.6).sin()) * 255.0) as u8;
+                    let g =
+                        ((0.5 + 0.5 * (intensity * 4.0 + 2.1 + copper * 2.0).sin()) * 255.0) as u8;
+                    let b =
+                        ((0.5 + 0.5 * (intensity * 3.5 + 4.2 + treble * 2.0).cos()) * 255.0) as u8;
+                    Color::Rgb(r, g, b)
+                };
+                if let Some(cell) = buf.cell_mut((x, y)) {
+                    cell.set_char(ramp[idx]).set_fg(color);
+                }
             }
         }
-    }
+    });
 
     // Clean top-left tag
     let tag = if reduced_motion {

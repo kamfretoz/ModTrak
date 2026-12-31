@@ -436,53 +436,62 @@ pub(super) fn render(
         }
 
         if compact {
-            let mut canvas = HalfBlockCanvas::new(width, rows);
-            let pixel_rows = i32::from(rows) * 2;
-            for note in notes.viewport(start, end) {
-                if state.channel.is_some_and(|channel| note.channel != channel) {
-                    continue;
-                }
-                let py = i32::from(state.top_pitch) - i32::from(note.pitch);
-                if py < 0 || py >= pixel_rows {
-                    continue;
-                }
-                let left = ((note.start_seconds.max(start) - start) / window * f64::from(width))
-                    .floor() as u16;
-                let right = ((note.end_seconds.max(note.start_seconds).min(end) - start) / window
-                    * f64::from(width))
-                .ceil() as u16;
-                let right = right.max(left + 1).min(width);
-                let muted = is_midi_ch_muted(note.channel, muted_mask, solo_mask);
-                let active = !muted
-                    && audible
-                        .is_some_and(|now| note.start_seconds <= now && now < note.end_seconds);
-                let spark = audible
-                    .filter(|_| active && !flags.ascii && !flags.reduced_motion)
-                    .map_or(0.0, |now| {
-                        (1.0 - (now - note.start_seconds) / 0.14).clamp(0.0, 1.0) as f32
-                    });
-                let note_color = if muted {
-                    DIVIDER
-                } else if active {
-                    if spark > 0.01 {
-                        super::super::animations::lerp_color(PLAYING, TEXT, spark)
-                    } else {
-                        PLAYING
-                    }
-                } else if state.channel == Some(note.channel) {
-                    FOCUS
-                } else if note.channel == 9 {
-                    WARNING
-                } else if note.channel % 2 == 1 {
-                    INFO
-                } else {
-                    TEXT
-                };
-                for x in left..right {
-                    canvas.set(usize::from(x), py as usize, note_color);
-                }
+            thread_local! {
+                static ROLL_CANVAS: RefCell<HalfBlockCanvas> =
+                    RefCell::new(HalfBlockCanvas::default());
             }
-            canvas.blit(frame.buffer_mut(), grid, false);
+            ROLL_CANVAS.with(|cell| {
+                let mut canvas = cell.borrow_mut();
+                canvas.clear_resize(width, rows);
+                let pixel_rows = i32::from(rows) * 2;
+                for note in notes.viewport(start, end) {
+                    if state.channel.is_some_and(|channel| note.channel != channel) {
+                        continue;
+                    }
+                    let py = i32::from(state.top_pitch) - i32::from(note.pitch);
+                    if py < 0 || py >= pixel_rows {
+                        continue;
+                    }
+                    let left = ((note.start_seconds.max(start) - start) / window
+                        * f64::from(width))
+                    .floor() as u16;
+                    let right = ((note.end_seconds.max(note.start_seconds).min(end) - start)
+                        / window
+                        * f64::from(width))
+                    .ceil() as u16;
+                    let right = right.max(left + 1).min(width);
+                    let muted = is_midi_ch_muted(note.channel, muted_mask, solo_mask);
+                    let active = !muted
+                        && audible
+                            .is_some_and(|now| note.start_seconds <= now && now < note.end_seconds);
+                    let spark = audible
+                        .filter(|_| active && !flags.ascii && !flags.reduced_motion)
+                        .map_or(0.0, |now| {
+                            (1.0 - (now - note.start_seconds) / 0.14).clamp(0.0, 1.0) as f32
+                        });
+                    let note_color = if muted {
+                        DIVIDER
+                    } else if active {
+                        if spark > 0.01 {
+                            super::super::animations::lerp_color(PLAYING, TEXT, spark)
+                        } else {
+                            PLAYING
+                        }
+                    } else if state.channel == Some(note.channel) {
+                        FOCUS
+                    } else if note.channel == 9 {
+                        WARNING
+                    } else if note.channel % 2 == 1 {
+                        INFO
+                    } else {
+                        TEXT
+                    };
+                    for x in left..right {
+                        canvas.set(usize::from(x), py as usize, note_color);
+                    }
+                }
+                canvas.blit(frame.buffer_mut(), grid, false);
+            });
         } else {
             for note in notes.viewport(start, end) {
                 if state.channel.is_some_and(|channel| note.channel != channel) {

@@ -237,6 +237,7 @@ impl Analyzer {
 /// and imaginary parts and unfolds them again.
 pub struct ChannelAnalyzer {
     spectral: Spectral,
+    sample_rate: u32,
     frames: u64,
     scratch: Vec<[f32; 2]>,
 }
@@ -245,9 +246,14 @@ impl ChannelAnalyzer {
     pub fn new(sample_rate: u32) -> Result<Self, AnalysisError> {
         Ok(Self {
             spectral: Spectral::new(sample_rate)?,
+            sample_rate,
             frames: 0,
             scratch: Vec::with_capacity(WAVEFORM_FRAMES),
         })
+    }
+
+    pub const fn sample_rate(&self) -> u32 {
+        self.sample_rate
     }
 
     /// Feeds one tap window. Repeated overlapping windows are expected.

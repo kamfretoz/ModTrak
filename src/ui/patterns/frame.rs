@@ -55,7 +55,8 @@ pub(in crate::ui) struct TimelinePanelView<'a> {
     pub engine_badge: Option<&'a str>,
     pub midi_backend: Option<modtrak_audio_core::MidiBackendId>,
     pub soundfont_info: Option<&'a modtrak_audio_core::midi::SoundFontInfo>,
-    pub cached_viewports: &'a [TrackerViewport],
+    pub cached_viewports: &'a [std::sync::Arc<TrackerViewport>],
+    pub audible_cursor: Option<super::TrackerCursor>,
     pub gfx: Option<&'a mut crate::ui::PixelTarget<'a>>,
 }
 
@@ -229,6 +230,7 @@ pub(in crate::ui) fn render<'a>(
         midi_backend: view.midi_backend,
         soundfont_info: view.soundfont_info,
         cached_viewports: view.cached_viewports,
+        audible_cursor: view.audible_cursor,
     };
 
     if matches!(source, TimelineSource::Unavailable) {

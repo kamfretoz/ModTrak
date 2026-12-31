@@ -269,6 +269,7 @@ impl VisualState {
             self.levels_history.clear();
             self.levels_session_peak = [0.0; 2];
             self.levels_clip_count = [0; 2];
+            self.key_tracker.reset();
         }
         self.continuity = Some(frame.discontinuity);
 
@@ -402,26 +403,24 @@ impl VisualState {
             }
             return;
         };
-        // A rate the analyzer rejects leaves the channel source empty rather than guessing.
-        if self.channel_analyzer.is_none() {
+        // Rebuild only when absent or the output sample rate changed.
+        let need_rebuild = self
+            .channel_analyzer
+            .as_ref()
+            .is_none_or(|a| a.sample_rate() != rate);
+        if need_rebuild {
             match crate::analysis::analyzer::ChannelAnalyzer::new(rate) {
                 Ok(new_analyzer) => {
                     self.channel_analyzer = Some(Box::new(new_analyzer));
                 }
-                Err(error) => {
+                Err(_) => {
+                    self.channel_analyzer = None;
                     if self.channel.take().is_some() {
                         self.reset();
                     }
-                    let _ = error;
                     return;
                 }
             }
-        } else if let Err(error) = crate::analysis::analyzer::ChannelAnalyzer::new(rate) {
-            if self.channel.take().is_some() {
-                self.reset();
-            }
-            let _ = error;
-            return;
         }
         let Some(analyzer) = self.channel_analyzer.as_mut() else {
             return;
@@ -492,6 +491,14 @@ impl VisualState {
         self.peaks = [-80.0; BANDS];
         self.peak_until.fill(None);
         *self.split_lr = SplitSpectrumState::default();
+        self.rta_db = [-80.0; RTA_BANDS];
+        self.rta_peaks = [-80.0; RTA_BANDS];
+        self.rta_peak_until = [None; RTA_BANDS];
+        self.levels_history.clear();
+        self.levels_session_peak = [0.0; 2];
+        self.levels_clip_count = [0; 2];
+        self.note_dots.clear();
+        self.key_tracker.reset();
         self.last_tick = None;
         self.fade_tick = None;
         self.outgoing = None;
@@ -1001,7 +1008,7 @@ impl VisualState {
                 let latest: Vec<(u8, u8)> = self
                     .note_dots
                     .back()
-                    .map(|row| row.iter().map(|&(p, ch, _)| (p, ch)).collect())
+                    .map(|row| row.iter().map(|&(ch, pitch, _)| (pitch, ch)).collect())
                     .unwrap_or_default();
                 extras::render_keyboard(frame.buffer_mut(), plot, &latest, self.ascii);
             }
@@ -1015,8 +1022,7 @@ impl VisualState {
                 extras::render_chromagram(
                     frame.buffer_mut(),
                     plot,
-                    &self.spectrum,
-                    data.sample_rate,
+                    &chroma,
                     key_est.as_deref(),
                     self.ascii,
                 );

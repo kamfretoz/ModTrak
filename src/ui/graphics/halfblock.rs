@@ -74,6 +74,7 @@ impl HalfBlockLutCanvas {
 }
 
 /// Sub-cell pixel canvas packing two vertical pixels per terminal row (`▀`/`▄`/`█`).
+#[derive(Default)]
 pub(in crate::ui) struct HalfBlockCanvas {
     width: usize,
     pixel_height: usize,
@@ -82,13 +83,21 @@ pub(in crate::ui) struct HalfBlockCanvas {
 
 impl HalfBlockCanvas {
     pub(in crate::ui) fn new(width: u16, cell_rows: u16) -> Self {
+        let mut canvas = Self::default();
+        canvas.clear_resize(width, cell_rows);
+        canvas
+    }
+
+    pub(in crate::ui) fn clear_resize(&mut self, width: u16, cell_rows: u16) {
         let w = usize::from(width);
         let ph = usize::from(cell_rows).saturating_mul(2);
-        Self {
-            width: w,
-            pixel_height: ph,
-            pixels: vec![None; w.saturating_mul(ph)],
+        let needed = w.saturating_mul(ph);
+        self.width = w;
+        self.pixel_height = ph;
+        if self.pixels.len() != needed {
+            self.pixels.resize(needed, None);
         }
+        self.pixels.fill(None);
     }
 
     pub(in crate::ui) fn set(&mut self, px: usize, py: usize, color: Color) {

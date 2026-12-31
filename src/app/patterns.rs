@@ -21,13 +21,14 @@ pub struct TimelineUi {
     pub preview_path: Option<PathBuf>,
     pub state: TimelineState,
     pub notes: Option<Arc<MidiTimeline>>,
-    pub viewport: Option<TrackerViewport>,
+    pub viewport: Option<Arc<TrackerViewport>>,
+    pub audible_cursor: Option<TrackerCursor>,
     pub assets: Option<Arc<modtrak_audio_core::assets::ModuleAssets>>,
     pub target: Option<(PathBuf, Option<u64>)>,
     pub error: Option<String>,
     pending: Option<(u64, PathBuf, Option<u64>)>,
     requested: Option<(TrackerRequest, Instant)>,
-    pub(crate) viewport_cache: Vec<TrackerViewport>,
+    pub(crate) viewport_cache: Vec<Arc<TrackerViewport>>,
     prefetched: Vec<(TrackerRequest, Instant)>,
     note_dots_pos: Option<(u64, usize, usize)>,
     note_dots_pos_at: Option<Instant>,
@@ -258,6 +259,7 @@ impl App {
         }
         self.timeline.pending = None;
         self.timeline.viewport = None;
+        self.timeline.audible_cursor = None;
         self.timeline.requested = None;
         self.timeline.viewport_cache.clear();
         self.timeline.prefetched.clear();
@@ -386,14 +388,14 @@ impl App {
             .as_ref()
             .is_some_and(|view| view.generation == generation && view.request == request);
         if !active_matches {
-            if let Some(mut cached) = self
+            if let Some(cached) = self
                 .timeline
                 .viewport_cache
                 .iter()
                 .find(|view| view.generation == generation && view.request == request)
                 .cloned()
             {
-                cached.audible = self.timeline_cursor(snapshot);
+                self.timeline.audible_cursor = self.timeline_cursor(snapshot);
                 self.timeline.viewport = Some(cached);
                 self.timeline.requested = None;
             } else if !self.timeline.requested.is_some_and(|(last, at)| {
@@ -560,7 +562,7 @@ impl App {
         }
     }
 
-    pub fn receive_viewport(&mut self, mut view: TrackerViewport) {
+    pub fn receive_viewport(&mut self, view: TrackerViewport) {
         let Some(snapshot) = self
             .controller
             .as_ref()
@@ -578,16 +580,17 @@ impl App {
         {
             return;
         }
-        view.audible = self.timeline_cursor(&snapshot);
+        self.timeline.audible_cursor = self.timeline_cursor(&snapshot);
+        let view = Arc::new(view);
         if let Some(pos) = self.timeline.viewport_cache.iter().position(|cached| {
             cached.generation == view.generation && cached.request == view.request
         }) {
-            self.timeline.viewport_cache[pos] = view.clone();
+            self.timeline.viewport_cache[pos] = Arc::clone(&view);
         } else {
             if self.timeline.viewport_cache.len() >= VIEWPORT_CACHE_CAP {
                 self.timeline.viewport_cache.remove(0);
             }
-            self.timeline.viewport_cache.push(view.clone());
+            self.timeline.viewport_cache.push(Arc::clone(&view));
         }
         let is_requested = self
             .timeline
@@ -609,10 +612,7 @@ impl App {
     }
 
     pub fn refresh_viewport_cursor(&mut self, snapshot: &Snapshot) {
-        let cursor = self.timeline_cursor(snapshot);
-        if let Some(view) = &mut self.timeline.viewport {
-            view.audible = cursor;
-        }
+        self.timeline.audible_cursor = self.timeline_cursor(snapshot);
     }
 
     pub fn request_note_dots_viewport(&mut self, snapshot: &Snapshot) {
@@ -647,14 +647,14 @@ impl App {
             .as_ref()
             .is_some_and(|view| view.generation == generation && view.request == cur_req);
         if !active_matches {
-            if let Some(mut cached) = self
+            if let Some(cached) = self
                 .timeline
                 .viewport_cache
                 .iter()
                 .find(|view| view.generation == generation && view.request == cur_req)
                 .cloned()
             {
-                cached.audible = Some(cursor);
+                self.timeline.audible_cursor = Some(cursor);
                 self.timeline.viewport = Some(cached);
                 self.timeline.requested = None;
             } else if !self.timeline.requested.is_some_and(|(last, at)| {

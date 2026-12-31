@@ -62,7 +62,8 @@ pub(crate) struct TrackerExtras<'a> {
     pub global_volume: Option<u16>,
     pub midi_backend: Option<modtrak_audio_core::MidiBackendId>,
     pub soundfont_info: Option<&'a modtrak_audio_core::midi::SoundFontInfo>,
-    pub cached_viewports: &'a [TrackerViewport],
+    pub cached_viewports: &'a [std::sync::Arc<TrackerViewport>],
+    pub audible_cursor: Option<TrackerCursor>,
 }
 
 const WINDOWS: [f64; 5] = [4.0, 8.0, 16.0, 32.0, 64.0];
@@ -770,10 +771,11 @@ impl TimelineState {
                         self.first_channel =
                             self.first_channel.min(total_channels.saturating_sub(1));
                     }
+                    let view_cursor = extras.and_then(|e| e.audible_cursor).or(view.audible);
                     let cursor = audible
                         .filter(|position| position.sample_rate != 0)
                         .and_then(|position| {
-                            view.audible.filter(|cursor| {
+                            view_cursor.filter(|cursor| {
                                 cursor.generation == view.generation
                                     && cursor.song_frame <= position.song_frame
                             })

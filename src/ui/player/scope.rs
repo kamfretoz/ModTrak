@@ -338,6 +338,72 @@ pub(crate) fn render_mono(
     if view.is_empty() {
         return;
     }
+    if !ascii && !safe_glyphs && height > 1 {
+        // Retained Braille bitmask grid (zero per-frame allocs).
+        thread_local! {
+            static MONO_SCOPE_BITS: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+        }
+        const BITS: [[u8; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]];
+        let plot_x = area.x + gutter;
+        let rows = usize::from(height);
+        let px_h = rows * 4;
+        let mid_py = (px_h.saturating_sub(1)) / 2;
+        let limit = 1.0 / scale;
+        let map_py = |v: f32| -> usize {
+            let norm = (1.0 - (v / limit).clamp(-1.0, 1.0)) * 0.5;
+            (norm * (px_h.saturating_sub(1)) as f32).round() as usize
+        };
+        MONO_SCOPE_BITS.with(|cell_buf| {
+            let mut bits = cell_buf.borrow_mut();
+            let len = width * rows;
+            if bits.len() != len {
+                bits.resize(len, 0);
+            }
+            bits.fill(0);
+            for x in 0..width {
+                let from = x * view.len() / width;
+                let to = ((x + 1) * view.len() / width).max(from + 1).min(view.len());
+                let column = &view[from..to];
+                let low = column
+                    .iter()
+                    .copied()
+                    .fold(1.0_f32, f32::min)
+                    .clamp(-1.0, 1.0);
+                let high = column
+                    .iter()
+                    .copied()
+                    .fold(-1.0_f32, f32::max)
+                    .clamp(-1.0, 1.0);
+                let py0 = map_py(high).min(px_h - 1);
+                let py1 = map_py(low).min(px_h - 1);
+                for py in py0.min(py1)..=py0.max(py1) {
+                    bits[(py / 4) * width + x] |= BITS[py % 4][0] | BITS[py % 4][1];
+                }
+            }
+            let mid_row = mid_py / 4;
+            let mid_mask = BITS[mid_py % 4][0] | BITS[mid_py % 4][1];
+            for r in 0..rows {
+                let y = area.y + r as u16;
+                for x in 0..width {
+                    let sig = bits[r * width + x];
+                    let (mask, color) = if sig != 0 {
+                        (sig, PLAYING)
+                    } else if r == mid_row {
+                        (mid_mask, MUTED)
+                    } else {
+                        continue;
+                    };
+                    if let Some(ch) = char::from_u32(0x2800 + u32::from(mask))
+                        && let Some(c) = buf.cell_mut((plot_x + x as u16, y))
+                    {
+                        let mut tmp = [0u8; 4];
+                        c.set_symbol(ch.encode_utf8(&mut tmp)).set_fg(color);
+                    }
+                }
+            }
+        });
+        return;
+    }
     if !ascii && height > 1 {
         let plot = Rect {
             x: area.x + gutter,
@@ -349,11 +415,7 @@ pub(crate) fn render_mono(
             .background_color(SURFACE)
             .x_bounds([0.0, width as f64])
             .y_bounds([f64::from(-1.0 / scale), f64::from(1.0 / scale)])
-            .marker(if safe_glyphs {
-                symbols::Marker::HalfBlock
-            } else {
-                symbols::Marker::Braille
-            })
+            .marker(symbols::Marker::HalfBlock)
             .paint(|ctx| {
                 ctx.draw(&Line {
                     x1: 0.0,

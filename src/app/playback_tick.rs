@@ -374,7 +374,9 @@ impl App {
             match self.visual {
                 Visual::Vfd => flags |= DEMAND_SPECTRUM | DEMAND_WAVEFORM | DEMAND_XY,
                 Visual::Scope => flags |= DEMAND_WAVEFORM,
-                Visual::Spectrum | Visual::OctaveRta => flags |= DEMAND_SPECTRUM,
+                Visual::Spectrum | Visual::OctaveRta | Visual::Chromagram | Visual::Demoscene => {
+                    flags |= DEMAND_SPECTRUM;
+                }
                 Visual::Spectrogram => flags |= DEMAND_SPECTROGRAM,
                 Visual::Dash => {
                     use crate::persistence::DashPane;
@@ -389,12 +391,7 @@ impl App {
                     }
                 }
                 Visual::Goniometer => flags |= DEMAND_XY,
-                Visual::Levels
-                | Visual::NoteDots
-                | Visual::Keyboard
-                | Visual::Chromagram
-                | Visual::AnalogVu
-                | Visual::Demoscene => {}
+                Visual::Levels | Visual::NoteDots | Visual::Keyboard | Visual::AnalogVu => {}
             }
         }
         if self.visual_deck && self.deck_panel_policy != crate::persistence::DeckPanelPolicy::Off {

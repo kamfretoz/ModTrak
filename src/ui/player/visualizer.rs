@@ -475,12 +475,19 @@ fn render_stacked_scopes(frame: &mut Frame<'_>, area: Rect, view: &mut Visualize
     let kitty_target = (!view.ascii_mode)
         .then_some(view.gfx.as_deref_mut())
         .flatten();
-    let mut kitty_slots: Vec<(Rect, [f32; 224], usize, bool)> = Vec::new();
+    type MultiScopeSlot = (Rect, [f32; 224], usize, bool);
+    thread_local! {
+        static MULTI_SLOTS: RefCell<Vec<MultiScopeSlot>> = const { RefCell::new(Vec::new()) };
+    }
     let mut kitty_hasher = DefaultHasher::new();
     if kitty_target.is_some() {
         "multi_scope".hash(&mut kitty_hasher);
         (area.x, area.y, area.width, area.height, show, view.trigger).hash(&mut kitty_hasher);
     }
+
+    MULTI_SLOTS.with(|slots_cell| {
+        let mut kitty_slots = slots_cell.borrow_mut();
+        kitty_slots.clear();
 
     for ch in 0..show {
         let col = ch / vis_rows;
@@ -606,7 +613,7 @@ fn render_stacked_scopes(frame: &mut Frame<'_>, area: Rect, view: &mut Visualize
                 let area_w = u32::from(area.width).max(1);
                 let area_h = u32::from(area.height).max(1);
                 let zero_col = Rgba::with_alpha(tc.divider, 90);
-                for (rect, trig, trig_len, active_sig) in &kitty_slots {
+                for (rect, trig, trig_len, active_sig) in kitty_slots.iter() {
                     let rx = u32::from(rect.x.saturating_sub(area.x));
                     let ry = u32::from(rect.y.saturating_sub(area.y));
                     let x0 = rx * pw / area_w;
@@ -648,6 +655,7 @@ fn render_stacked_scopes(frame: &mut Frame<'_>, area: Rect, view: &mut Visualize
             rgba,
         });
     }
+    });
 }
 
 /// One lane per channel, marker at the note the engine reports for that channel.
@@ -697,27 +705,29 @@ pub(in crate::ui) fn render_pitch_lanes(
         } else {
             PLAYING
         };
+        let fg_style = Style::default().fg(ink_flag(ascii_mode, color));
         frame.buffer_mut().set_stringn(
             plot.x,
             y,
             format!("CH{:02}", channel + 1),
             usize::from(label_w),
-            Style::default().fg(ink_flag(ascii_mode, color)),
+            fg_style,
         );
-        let mut lane: Vec<char> = std::iter::repeat_n(line_ch, usize::from(axis_w)).collect();
         let note = telemetry.note.filter(|_| telemetry.active && !muted);
-        if let Some(pitch) = note {
-            let column = usize::from(axis_w.saturating_sub(1)) * usize::from(pitch.min(127)) / 127;
-            lane[column] = marker;
+        let marker_col = note.map(|pitch| {
+            usize::from(axis_w.saturating_sub(1)) * usize::from(pitch.min(127)) / 127
+        });
+        let buf = frame.buffer_mut();
+        for col in 0..usize::from(axis_w) {
+            if let Some(cell) = buf.cell_mut((plot.x + label_w + col as u16, y)) {
+                cell.set_char(if marker_col == Some(col) {
+                    marker
+                } else {
+                    line_ch
+                })
+                .set_style(fg_style);
+            }
         }
-        let lane: String = lane.into_iter().collect();
-        frame.buffer_mut().set_stringn(
-            plot.x + label_w,
-            y,
-            &lane,
-            usize::from(axis_w),
-            Style::default().fg(ink_flag(ascii_mode, color)),
-        );
         if note_w > 0 {
             let name = note.map_or_else(String::new, |pitch| {
                 format!(
@@ -726,12 +736,12 @@ pub(in crate::ui) fn render_pitch_lanes(
                     pitch / 12
                 )
             });
-            frame.buffer_mut().set_stringn(
+            buf.set_stringn(
                 plot.x + label_w + axis_w,
                 y,
                 &name,
                 usize::from(note_w),
-                Style::default().fg(ink_flag(ascii_mode, color)),
+                fg_style,
             );
         }
     }
@@ -949,7 +959,7 @@ pub(in crate::ui) fn render_channel_scopes_grid(
                 let area_w = u32::from(area.width).max(1);
                 let area_h = u32::from(area.height).max(1);
                 let zero_col = Rgba::with_alpha(tc.divider, 90);
-                for (rect, trig, trig_len, active_sig) in &kitty_slots {
+                for (rect, trig, trig_len, active_sig) in kitty_slots.iter() {
                     let rx = u32::from(rect.x.saturating_sub(area.x));
                     let ry = u32::from(rect.y.saturating_sub(area.y));
                     let x0 = rx * pw / area_w;
