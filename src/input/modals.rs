@@ -52,6 +52,14 @@ pub(super) fn overlay(app: &mut App, key: KeyEvent) {
         subsongs_overlay(app, key);
         return;
     }
+    if matches!(app.overlay, Overlay::CommandPalette { .. }) {
+        command_palette_overlay(app, key);
+        return;
+    }
+    if matches!(app.overlay, Overlay::Abx(_)) {
+        abx_overlay(app, key);
+        return;
+    }
     let info_max = if matches!(app.overlay, Overlay::Info { .. }) {
         crate::ui::info_line_count(app).saturating_sub(1) as u16
     } else {
@@ -291,6 +299,69 @@ pub(super) fn overlay(app: &mut App, key: KeyEvent) {
                 edit_text_key_with_cursor(text, &mut app.modal_cursor, key, 4096, None);
             }
         }
+        Overlay::SettingText { .. } => {
+            if key.kind != KeyEventKind::Press {
+                return;
+            }
+            if key.code == KeyCode::Esc {
+                app.overlay = Overlay::None;
+                return;
+            }
+            if key.code == KeyCode::Enter {
+                if let Overlay::SettingText { setting, text, .. } = std::mem::take(&mut app.overlay)
+                {
+                    let trimmed = text.trim();
+                    match setting {
+                        crate::ui::settings::SettingId::CustomOplBank => {
+                            if trimmed.is_empty() {
+                                app.custom_opl_bank = None;
+                                let _ = app.reload_current_for_engine_change(false);
+                                app.message =
+                                    "Cleared custom OPL bank (using built-in bank)".to_owned();
+                            } else {
+                                let path = std::path::PathBuf::from(trimmed);
+                                if path.is_file() {
+                                    app.custom_opl_bank = Some(path);
+                                    let _ = app.reload_current_for_engine_change(false);
+                                    app.message = format!("Custom OPL bank: {trimmed}");
+                                } else {
+                                    app.message = format!("Custom OPL bank not found: {trimmed}");
+                                }
+                            }
+                        }
+                        crate::ui::settings::SettingId::DiscordClientId => {
+                            app.discord_client_id =
+                                (!trimmed.is_empty()).then(|| trimmed.to_owned());
+                            app.integrations.configure(
+                                app.discord_rpc_enabled,
+                                app.discord_client_id.clone(),
+                                app.scrobble_enabled,
+                                None,
+                            );
+                            app.message = if app.discord_client_id.is_some() {
+                                "Updated Discord Client ID".to_owned()
+                            } else {
+                                "Cleared Discord Client ID".to_owned()
+                            };
+                        }
+                        crate::ui::settings::SettingId::ListenBrainzToken => {
+                            app.listenbrainz_token =
+                                (!trimmed.is_empty()).then(|| trimmed.to_owned());
+                            app.message = if app.listenbrainz_token.is_some() {
+                                "Updated ListenBrainz token".to_owned()
+                            } else {
+                                "Cleared ListenBrainz token".to_owned()
+                            };
+                        }
+                        _ => {}
+                    }
+                }
+                return;
+            }
+            if let Overlay::SettingText { text, .. } = &mut app.overlay {
+                edit_text_key_with_cursor(text, &mut app.modal_cursor, key, 4096, None);
+            }
+        }
         Overlay::OutputRecovery if key.kind == KeyEventKind::Press => match key.code {
             KeyCode::Enter | KeyCode::Char('R') => app.retry_audio(),
             KeyCode::Esc | KeyCode::Char('n') => app.overlay = Overlay::None,
@@ -417,7 +488,17 @@ pub(super) fn overlay(app: &mut App, key: KeyEvent) {
         | Overlay::Error(_)
         | Overlay::Bookmarks { .. }
         | Overlay::SettingPicker { .. }
-        | Overlay::Subsongs(_) => {}
+        | Overlay::Subsongs(_)
+        | Overlay::CommandPalette { .. }
+        | Overlay::Abx(_)
+        | Overlay::Stats => {
+            if matches!(key.code, KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter)
+                && key.kind == KeyEventKind::Press
+                && matches!(app.overlay, Overlay::Stats)
+            {
+                app.overlay = Overlay::None;
+            }
+        }
     }
 }
 
@@ -739,5 +820,102 @@ fn seek(app: &mut App, text: &str) {
         let _ = app.seek_to(seconds);
     } else {
         app.message = "! ERROR Use seconds or mm:ss".to_owned();
+    }
+}
+
+fn command_palette_overlay(app: &mut App, key: KeyEvent) {
+    if key.kind != KeyEventKind::Press {
+        return;
+    }
+    let (mut query, mut selected) = match &app.overlay {
+        Overlay::CommandPalette { query, selected } => (query.clone(), *selected),
+        _ => return,
+    };
+    let items = app.palette_items(&query);
+    let total = items.len();
+    selected = selected.min(total.saturating_sub(1));
+    match key.code {
+        KeyCode::Esc => {
+            app.overlay = Overlay::None;
+        }
+        KeyCode::Enter => {
+            let chosen = items.get(selected).map(|(_, _, action)| action.clone());
+            app.overlay = Overlay::None;
+            if let Some(action) = chosen {
+                app.execute_palette_action(action);
+            }
+        }
+        KeyCode::Down | KeyCode::Tab => {
+            if total > 0 {
+                selected = (selected + 1) % total;
+            }
+            app.overlay = Overlay::CommandPalette { query, selected };
+        }
+        KeyCode::Up | KeyCode::BackTab => {
+            if total > 0 {
+                selected = if selected == 0 {
+                    total - 1
+                } else {
+                    selected - 1
+                };
+            }
+            app.overlay = Overlay::CommandPalette { query, selected };
+        }
+        KeyCode::Char('n') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            if total > 0 {
+                selected = (selected + 1) % total;
+            }
+            app.overlay = Overlay::CommandPalette { query, selected };
+        }
+        KeyCode::Char('p') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            if total > 0 {
+                selected = if selected == 0 {
+                    total - 1
+                } else {
+                    selected - 1
+                };
+            }
+            app.overlay = Overlay::CommandPalette { query, selected };
+        }
+        KeyCode::Home => {
+            app.overlay = Overlay::CommandPalette { query, selected: 0 };
+        }
+        KeyCode::End => {
+            app.overlay = Overlay::CommandPalette {
+                query,
+                selected: total.saturating_sub(1),
+            };
+        }
+        _ => {
+            let mut cursor = app.modal_cursor.min(query.len());
+            if edit_text_key_with_cursor(&mut query, &mut cursor, key, 128, Some(64)) {
+                app.modal_cursor = cursor;
+                app.overlay = Overlay::CommandPalette { query, selected: 0 };
+            }
+        }
+    }
+}
+
+fn abx_overlay(app: &mut App, key: KeyEvent) {
+    if key.kind != KeyEventKind::Press {
+        return;
+    }
+    match key.code {
+        KeyCode::Esc | KeyCode::Char('q') => {
+            app.overlay = Overlay::None;
+        }
+        KeyCode::Char('1') => app.abx_listen(0),
+        KeyCode::Char('2') => app.abx_listen(1),
+        KeyCode::Char('3') => app.abx_listen(2),
+        KeyCode::Char('a' | 'A') => app.abx_guess(false),
+        KeyCode::Char('b' | 'B') => app.abx_guess(true),
+        KeyCode::Char('r' | 'R') => {
+            if let Overlay::Abx(st) = &mut app.overlay {
+                st.trials = 0;
+                st.correct = 0;
+                st.last_result = None;
+            }
+        }
+        _ => {}
     }
 }

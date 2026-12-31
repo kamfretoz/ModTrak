@@ -637,20 +637,28 @@ pub enum Visual {
     Levels,
     Goniometer,
     NoteDots,
+    Keyboard,
+    Chromagram,
+    AnalogVu,
+    Demoscene,
     Dash,
 }
 
 impl Visual {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 13] = [
         Self::Vfd,
         Self::Dash,
         Self::Scope,
         Self::Levels,
+        Self::AnalogVu,
         Self::Goniometer,
         Self::Spectrum,
         Self::OctaveRta,
         Self::Spectrogram,
+        Self::Chromagram,
         Self::NoteDots,
+        Self::Keyboard,
+        Self::Demoscene,
     ];
 
     pub const fn next(self) -> Self {
@@ -666,6 +674,10 @@ impl Visual {
                     | (Self::Levels, Self::Levels)
                     | (Self::Goniometer, Self::Goniometer)
                     | (Self::NoteDots, Self::NoteDots)
+                    | (Self::Keyboard, Self::Keyboard)
+                    | (Self::Chromagram, Self::Chromagram)
+                    | (Self::AnalogVu, Self::AnalogVu)
+                    | (Self::Demoscene, Self::Demoscene)
                     | (Self::Dash, Self::Dash)
             ) {
                 return Self::ALL[(i + 1) % Self::ALL.len()];
@@ -688,6 +700,10 @@ impl Visual {
                     | (Self::Levels, Self::Levels)
                     | (Self::Goniometer, Self::Goniometer)
                     | (Self::NoteDots, Self::NoteDots)
+                    | (Self::Keyboard, Self::Keyboard)
+                    | (Self::Chromagram, Self::Chromagram)
+                    | (Self::AnalogVu, Self::AnalogVu)
+                    | (Self::Demoscene, Self::Demoscene)
                     | (Self::Dash, Self::Dash)
             ) {
                 return Self::ALL[(i + Self::ALL.len() - 1) % Self::ALL.len()];
@@ -707,6 +723,10 @@ impl Visual {
             Self::Levels => "Levels",
             Self::Goniometer => "Goniometer",
             Self::NoteDots => "Pitch Roll",
+            Self::Keyboard => "88-Key Piano",
+            Self::Chromagram => "Chromagram",
+            Self::AnalogVu => "Analog VU",
+            Self::Demoscene => "Demoscene",
             Self::Dash => "Dashboard",
         }
     }
@@ -721,6 +741,10 @@ impl Visual {
             Self::Levels => "Lvl",
             Self::Goniometer => "Gonio",
             Self::NoteDots => "Pitch",
+            Self::Keyboard => "Keys",
+            Self::Chromagram => "Chroma",
+            Self::AnalogVu => "VU",
+            Self::Demoscene => "Demo",
             Self::Dash => "Dash",
         }
     }
@@ -791,7 +815,110 @@ pub enum Overlay {
         setting: crate::ui::settings::SettingId,
         selected: usize,
     },
+    SettingText {
+        setting: crate::ui::settings::SettingId,
+        text: String,
+        masked: bool,
+    },
     Subsongs(SubsongsUi),
+    CommandPalette {
+        query: String,
+        selected: usize,
+    },
+    Abx(AbxState),
+    Stats,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DiscoveryRadioState {
+    pub enabled: bool,
+    pub clip_secs: u16,
+    pub skip_intro_secs: u16,
+    pub track_started_at: Option<Instant>,
+    pub skipped_intro_for_gen: Option<u64>,
+    pub kept_current: bool,
+    pub kept_count: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct AbxState {
+    pub label_a: String,
+    pub label_b: String,
+    pub is_midi: bool,
+    pub tracker_a: crate::audio::TrackerEngineChoice,
+    pub tracker_b: crate::audio::TrackerEngineChoice,
+    pub x_is_b: bool,
+    /// 0 = A, 1 = B, 2 = X
+    pub active_slot: u8,
+    pub trials: u32,
+    pub correct: u32,
+    pub last_result: Option<bool>,
+}
+
+/// Exact one-tailed binomial p-value for getting at least `correct` out of `trials`
+/// at chance probability 0.5.
+pub fn binomial_p_value(trials: u32, correct: u32) -> f64 {
+    if trials == 0 || correct == 0 {
+        return 1.0;
+    }
+    if correct > trials {
+        return 0.0;
+    }
+    let mut sum = 0.0_f64;
+    let mut comb = 1.0_f64;
+    let n = trials as f64;
+    for k in 0..=trials {
+        if k > 0 {
+            comb *= (n - (k as f64 - 1.0)) / (k as f64);
+        }
+        if k >= correct {
+            sum += comb;
+        }
+    }
+    (sum * 0.5_f64.powi(trials as i32)).clamp(0.0, 1.0)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PaletteAction {
+    PlayPause,
+    Stop,
+    NextTrack,
+    PrevTrack,
+    FeelingLucky,
+    ToggleRepeat,
+    ToggleShuffle,
+    ToggleLiveRec,
+    SnapshotVfdPng,
+    ToggleMiniMode,
+    TabLibrary,
+    TabVisualizer,
+    TabPatterns,
+    TabSettings,
+    CycleTheme,
+    CycleVisual,
+    CycleTrackerEngine,
+    ToggleEngineAb,
+    ToggleBs2b,
+    CycleColorProfile,
+    ToggleStereoSwap,
+    ToggleMasterEq,
+    ToggleLoudnessNorm,
+    CycleCrossfade,
+    OpenSoundfont,
+    OpenExport,
+    OpenBookmarks,
+    OpenInfo,
+    OpenLogs,
+    OpenHelp,
+    ToggleDiscoveryRadio,
+    KeepDiscoveryTrack,
+    OpenAbxTest,
+    OpenStats,
+    ToggleDiscordRpc,
+    ToggleScrobbling,
+    MidiLearn(crate::persistence::MidiCcTarget),
+    ClearMidiBindings,
+    LoadPlaylist(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -990,6 +1117,7 @@ pub struct App {
     pub midi_in_ports: Vec<String>,
     pub midi_in: crate::audio::midi::hardware::MidiInputBridge,
     pub opl_bank: u16,
+    pub custom_opl_bank: Option<PathBuf>,
     pub midi_loop_policy: modtrak_audio_core::MidiLoopPolicy,
     pub mpris_enabled: bool,
     pub mpris_active: bool,
@@ -1008,9 +1136,25 @@ pub struct App {
     pub info_panel_target: std::cell::RefCell<Option<PathBuf>>,
     pub tracker_dsp: modtrak_audio_core::TrackerDspConfig,
     pub master_dsp: modtrak_audio_core::MasterDspConfig,
+    pub chip_dsp: modtrak_audio_core::ChipDspConfig,
     pub pattern_hex_rows: bool,
     pub pattern_rows_per_beat: u8,
     pub pattern_rows_per_bar: u8,
+    pub recording_path: Option<PathBuf>,
+    pub mini_mode: bool,
+    pub discovery_radio: DiscoveryRadioState,
+    pub midi_cc_bindings: Vec<crate::persistence::MidiCcBinding>,
+    pub midi_learn_target: Option<crate::persistence::MidiCcTarget>,
+    pub midi_channel_programs: [u8; 16],
+    pub mute_presets: [Option<u64>; 4],
+    /// Live 128-bucket peak envelope (`0..=255`) for the transport Waveform Scrubber bar.
+    pub scrubber_envelope: [u8; 128],
+    pub scrubber_gen: Option<u64>,
+    pub discord_rpc_enabled: bool,
+    pub discord_client_id: Option<String>,
+    pub scrobble_enabled: bool,
+    pub listenbrainz_token: Option<String>,
+    pub integrations: crate::platform::integrations::IntegrationsClient,
     pub format_profiles: std::collections::BTreeMap<String, crate::persistence::FormatProfile>,
     pub live_mix: crate::audio::tracker::LiveMixState,
     pub sleep_timer: timer::SleepTimer,
@@ -1154,6 +1298,7 @@ impl Default for App {
             midi_in_ports: Vec::new(),
             midi_in: crate::audio::midi::hardware::MidiInputBridge::disabled(),
             opl_bank: 0,
+            custom_opl_bank: None,
             midi_loop_policy: modtrak_audio_core::MidiLoopPolicy::default(),
             mpris_enabled: true,
             mpris_active: false,
@@ -1171,9 +1316,32 @@ impl Default for App {
             info_panel_target: std::cell::RefCell::new(None),
             tracker_dsp: modtrak_audio_core::TrackerDspConfig::default(),
             master_dsp: modtrak_audio_core::MasterDspConfig::default(),
+            chip_dsp: modtrak_audio_core::ChipDspConfig::default(),
             pattern_hex_rows: false,
             pattern_rows_per_beat: 4,
             pattern_rows_per_bar: 16,
+            recording_path: None,
+            mini_mode: false,
+            discovery_radio: DiscoveryRadioState {
+                enabled: false,
+                clip_secs: 30,
+                skip_intro_secs: 15,
+                track_started_at: None,
+                skipped_intro_for_gen: None,
+                kept_current: false,
+                kept_count: 0,
+            },
+            midi_cc_bindings: Vec::new(),
+            midi_learn_target: None,
+            midi_channel_programs: [0; 16],
+            mute_presets: [None; 4],
+            scrubber_envelope: [0; 128],
+            scrubber_gen: None,
+            discord_rpc_enabled: false,
+            discord_client_id: None,
+            scrobble_enabled: false,
+            listenbrainz_token: None,
+            integrations: crate::platform::integrations::IntegrationsClient::default(),
             format_profiles: std::collections::BTreeMap::new(),
             live_mix: crate::audio::tracker::LiveMixState::default(),
             sleep_timer: timer::SleepTimer::default(),
@@ -1390,6 +1558,531 @@ impl App {
 
     pub const fn is_queue_focused(&self) -> bool {
         self.active_tab.is_library() && matches!(self.focus, Focus::Queue)
+    }
+
+    pub fn open_command_palette(&mut self) {
+        self.overlay = Overlay::CommandPalette {
+            query: String::new(),
+            selected: 0,
+        };
+    }
+
+    /// Picks a random track from the indexed library (preferring unplayed tracks) or current queue.
+    pub fn play_feeling_lucky(&mut self) {
+        use rand::Rng as _;
+        let mut rng = rand::rng();
+        let lib_entries = self.library.entries();
+        if !lib_entries.is_empty() {
+            let unplayed: Vec<usize> = lib_entries
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| e.last_played_secs == 0)
+                .map(|(i, _)| i)
+                .collect();
+            let chosen_idx = if !unplayed.is_empty() {
+                unplayed[rng.random_range(0..unplayed.len())]
+            } else {
+                rng.random_range(0..lib_entries.len())
+            };
+            let entry = &lib_entries[chosen_idx];
+            let path = entry.path.clone();
+            let title = entry.title.clone();
+            let dur = entry.duration;
+            if let Ok(id) = self.queue.append(path, title.clone(), dur) {
+                self.play_entry(id);
+                self.message = format!("Lucky pick: {title}");
+                return;
+            }
+        }
+        let entries = self.queue.entries();
+        if !entries.is_empty() {
+            let idx = rng.random_range(0..entries.len());
+            let id = entries[idx].id;
+            let title = entries[idx].title.clone();
+            self.play_entry(id);
+            self.message = format!("Lucky pick: {title}");
+        } else {
+            self.message = "No tracks in library or queue for Lucky pick".to_owned();
+        }
+    }
+
+    pub fn palette_items(&self, query: &str) -> Vec<(String, &'static str, PaletteAction)> {
+        let mut all: Vec<(String, &'static str, PaletteAction)> = vec![
+            ("Play / Pause".to_owned(), "Playback", PaletteAction::PlayPause),
+            ("Stop Playback".to_owned(), "Playback", PaletteAction::Stop),
+            ("Next Track".to_owned(), "Playback", PaletteAction::NextTrack),
+            ("Previous Track".to_owned(), "Playback", PaletteAction::PrevTrack),
+            ("I'm Feeling Lucky (Random Track)".to_owned(), "Playback", PaletteAction::FeelingLucky),
+            ("Toggle Discovery Radio (30s Sampler)".to_owned(), "Playback", PaletteAction::ToggleDiscoveryRadio),
+            ("Discovery Radio: Keep & Star Track".to_owned(), "Playback", PaletteAction::KeepDiscoveryTrack),
+            ("Blind ABX Engine Test".to_owned(), "Engine", PaletteAction::OpenAbxTest),
+            ("Listening Stats & Duplicate Finder".to_owned(), "Library", PaletteAction::OpenStats),
+            ("Toggle Discord Rich Presence (Opt-in)".to_owned(), "System", PaletteAction::ToggleDiscordRpc),
+            ("Toggle ListenBrainz / Offline Scrobbling (Opt-in)".to_owned(), "System", PaletteAction::ToggleScrobbling),
+            ("MIDI Learn: Master Volume".to_owned(), "MIDI", PaletteAction::MidiLearn(crate::persistence::MidiCcTarget::MasterVolume)),
+            ("MIDI Learn: Play / Pause".to_owned(), "MIDI", PaletteAction::MidiLearn(crate::persistence::MidiCcTarget::PlayPause)),
+            ("MIDI Learn: Next Track".to_owned(), "MIDI", PaletteAction::MidiLearn(crate::persistence::MidiCcTarget::NextTrack)),
+            ("MIDI Learn: Tape Varispeed".to_owned(), "MIDI", PaletteAction::MidiLearn(crate::persistence::MidiCcTarget::Varispeed)),
+            ("MIDI Learn: EQ Bass".to_owned(), "MIDI", PaletteAction::MidiLearn(crate::persistence::MidiCcTarget::EqBass)),
+            ("MIDI Learn: EQ Treble".to_owned(), "MIDI", PaletteAction::MidiLearn(crate::persistence::MidiCcTarget::EqTreble)),
+            ("Clear All MIDI CC Bindings".to_owned(), "MIDI", PaletteAction::ClearMidiBindings),
+            ("Cycle Repeat Mode".to_owned(), "Playback", PaletteAction::ToggleRepeat),
+            ("Toggle Shuffle".to_owned(), "Playback", PaletteAction::ToggleShuffle),
+            ("Toggle Live Mixdown Recording (REC)".to_owned(), "Export", PaletteAction::ToggleLiveRec),
+            ("Snapshot VFD Track Card PNG".to_owned(), "Export", PaletteAction::SnapshotVfdPng),
+            ("Toggle Mini-Player Mode".to_owned(), "View", PaletteAction::ToggleMiniMode),
+            ("Go to Library".to_owned(), "Tab", PaletteAction::TabLibrary),
+            ("Go to Visualizer".to_owned(), "Tab", PaletteAction::TabVisualizer),
+            ("Go to Patterns".to_owned(), "Tab", PaletteAction::TabPatterns),
+            ("Go to Settings".to_owned(), "Tab", PaletteAction::TabSettings),
+            ("Cycle Color Theme".to_owned(), "View", PaletteAction::CycleTheme),
+            ("Cycle Visualizer Mode".to_owned(), "View", PaletteAction::CycleVisual),
+            ("Cycle Tracker Engine".to_owned(), "Engine", PaletteAction::CycleTrackerEngine),
+            ("Toggle Tracker Engine A/B Compare".to_owned(), "Engine", PaletteAction::ToggleEngineAb),
+            ("Cycle BS2B Headphone Crossfeed".to_owned(), "DSP", PaletteAction::ToggleBs2b),
+            ("Cycle Retro Output Color Profile".to_owned(), "DSP", PaletteAction::CycleColorProfile),
+            ("Toggle Swap Stereo L/R".to_owned(), "DSP", PaletteAction::ToggleStereoSwap),
+            ("Toggle 3-Band Master EQ".to_owned(), "DSP", PaletteAction::ToggleMasterEq),
+            ("Toggle Loudness Normalization".to_owned(), "DSP", PaletteAction::ToggleLoudnessNorm),
+            ("Cycle Track Crossfade (Gapless / 2s / 4s / 6s)".to_owned(), "Playback", PaletteAction::CycleCrossfade),
+            ("Choose SoundFont (.sf2/.sf3)".to_owned(), "MIDI", PaletteAction::OpenSoundfont),
+            ("Export Track to Audio".to_owned(), "Export", PaletteAction::OpenExport),
+            ("Bookmarks & Loop Regions".to_owned(), "Patterns", PaletteAction::OpenBookmarks),
+            ("Track Info & Release Notes".to_owned(), "View", PaletteAction::OpenInfo),
+            ("Open Logs".to_owned(), "System", PaletteAction::OpenLogs),
+            ("Open Help & Keybindings".to_owned(), "System", PaletteAction::OpenHelp),
+        ];
+        for pl in &self.playlists.entries {
+            all.push((
+                format!("Load Playlist: {}", pl.name),
+                "Playlist",
+                PaletteAction::LoadPlaylist(pl.name.clone()),
+            ));
+        }
+        let needle = query.trim().to_ascii_lowercase();
+        if needle.is_empty() {
+            return all;
+        }
+        let mut scored: Vec<(u32, (String, &'static str, PaletteAction))> = all
+            .into_iter()
+            .filter_map(|item| {
+                let hay = format!("{} {}", item.0, item.1).to_ascii_lowercase();
+                fuzzy_subsequence_score(&hay, &needle).map(|s| (s, item))
+            })
+            .collect();
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.0.cmp(&b.1.0)));
+        scored.into_iter().map(|(_, item)| item).collect()
+    }
+
+    pub fn execute_palette_action(&mut self, action: PaletteAction) {
+        self.overlay = Overlay::None;
+        match action {
+            PaletteAction::PlayPause => self.play_pause(),
+            PaletteAction::Stop => self.stop(),
+            PaletteAction::NextTrack => self.next_track(),
+            PaletteAction::PrevTrack => self.previous_track(),
+            PaletteAction::FeelingLucky => self.play_feeling_lucky(),
+            PaletteAction::ToggleRepeat => {
+                self.queue.cycle_repeat();
+                self.commit_state();
+            }
+            PaletteAction::ToggleShuffle => {
+                self.queue.toggle_shuffle();
+                self.commit_state();
+            }
+            PaletteAction::ToggleLiveRec => self.toggle_live_recording(),
+            PaletteAction::SnapshotVfdPng => self.export_vfd_snapshot(),
+            PaletteAction::ToggleMiniMode => {
+                self.mini_mode = !self.mini_mode;
+            }
+            PaletteAction::TabLibrary => self.set_tab(ActiveTab::Library),
+            PaletteAction::TabVisualizer => self.set_tab(ActiveTab::Visualizer),
+            PaletteAction::TabPatterns => self.set_tab(ActiveTab::Timeline),
+            PaletteAction::TabSettings => self.set_tab(ActiveTab::Settings),
+            PaletteAction::CycleTheme => {
+                self.theme = self.theme.next();
+                self.commit_state();
+            }
+            PaletteAction::CycleVisual => {
+                self.step_visual(true);
+            }
+            PaletteAction::CycleTrackerEngine => {
+                self.cycle_tracker_engine_hot();
+            }
+            PaletteAction::ToggleEngineAb => {
+                self.toggle_engine_ab();
+            }
+            PaletteAction::ToggleBs2b => {
+                self.master_dsp.bs2b = self.master_dsp.bs2b.step(true);
+                self.live_mix.master_dsp = self.master_dsp.clone();
+                self.live_mix.revision = self.live_mix.revision.wrapping_add(1);
+                self.sync_live_mix();
+                self.message = format!("Headphone crossfeed: {}", self.master_dsp.bs2b.label());
+            }
+            PaletteAction::CycleColorProfile => {
+                self.master_dsp.color_profile = self.master_dsp.color_profile.step(true);
+                self.live_mix.master_dsp = self.master_dsp.clone();
+                self.live_mix.revision = self.live_mix.revision.wrapping_add(1);
+                self.sync_live_mix();
+                self.message = format!("Retro color: {}", self.master_dsp.color_profile.label());
+            }
+            PaletteAction::ToggleStereoSwap => {
+                self.master_dsp.stereo_swap = !self.master_dsp.stereo_swap;
+                self.live_mix.master_dsp = self.master_dsp.clone();
+                self.live_mix.revision = self.live_mix.revision.wrapping_add(1);
+                self.sync_live_mix();
+                self.message = format!(
+                    "Stereo L/R swap: {}",
+                    if self.master_dsp.stereo_swap { "On" } else { "Off" }
+                );
+            }
+            PaletteAction::ToggleMasterEq => {
+                self.master_dsp.eq_enabled = !self.master_dsp.eq_enabled;
+                self.live_mix.master_dsp = self.master_dsp.clone();
+                self.live_mix.revision = self.live_mix.revision.wrapping_add(1);
+                self.sync_live_mix();
+                self.message = format!(
+                    "Master EQ: {}",
+                    if self.master_dsp.eq_enabled { "On" } else { "Off" }
+                );
+            }
+            PaletteAction::ToggleLoudnessNorm => {
+                self.master_dsp.loudness_norm = !self.master_dsp.loudness_norm;
+                self.live_mix.master_dsp = self.master_dsp.clone();
+                self.live_mix.revision = self.live_mix.revision.wrapping_add(1);
+                self.sync_live_mix();
+                self.message = format!(
+                    "Loudness norm: {}",
+                    if self.master_dsp.loudness_norm { "On" } else { "Off" }
+                );
+            }
+            PaletteAction::CycleCrossfade => {
+                let next = if self.master_dsp.crossfade_secs < 1.0 {
+                    2.0
+                } else if self.master_dsp.crossfade_secs < 3.0 {
+                    4.0
+                } else if self.master_dsp.crossfade_secs < 5.0 {
+                    6.0
+                } else {
+                    0.0
+                };
+                self.master_dsp.crossfade_secs = next;
+                self.live_mix.master_dsp = self.master_dsp.clone();
+                self.live_mix.revision = self.live_mix.revision.wrapping_add(1);
+                self.sync_live_mix();
+                self.commit_state();
+                self.message = if next == 0.0 {
+                    "Crossfade: Off (Gapless)".to_owned()
+                } else {
+                    format!("Crossfade: {next:.0}s (Equal-Power)")
+                };
+            }
+            PaletteAction::OpenSoundfont => self.open_bank(),
+            PaletteAction::OpenExport => self.open_export(),
+            PaletteAction::OpenBookmarks => self.open_bookmarks_overlay(),
+            PaletteAction::OpenInfo => {
+                self.overlay = Overlay::Info {
+                    vertical: 0,
+                    horizontal: 0,
+                };
+            }
+            PaletteAction::OpenLogs => {
+                self.overlay = Overlay::Logs(LogsUi::default());
+            }
+            PaletteAction::OpenHelp => {
+                self.overlay = Overlay::Help { scroll: 0 };
+            }
+            PaletteAction::ToggleDiscoveryRadio => self.toggle_discovery_radio(),
+            PaletteAction::KeepDiscoveryTrack => self.keep_discovery_track(),
+            PaletteAction::OpenAbxTest => self.open_abx_overlay(),
+            PaletteAction::OpenStats => {
+                self.overlay = Overlay::Stats;
+            }
+            PaletteAction::ToggleDiscordRpc => {
+                self.discord_rpc_enabled = !self.discord_rpc_enabled;
+                self.integrations.configure(
+                    self.discord_rpc_enabled,
+                    self.discord_client_id.clone(),
+                    self.scrobble_enabled,
+                    None,
+                );
+                self.commit_state();
+                self.message = format!(
+                    "Discord Rich Presence: {}",
+                    if self.discord_rpc_enabled { "Enabled" } else { "Disabled" }
+                );
+            }
+            PaletteAction::ToggleScrobbling => {
+                self.scrobble_enabled = !self.scrobble_enabled;
+                self.integrations.configure(
+                    self.discord_rpc_enabled,
+                    self.discord_client_id.clone(),
+                    self.scrobble_enabled,
+                    None,
+                );
+                self.commit_state();
+                self.message = format!(
+                    "Scrobbling: {}",
+                    if self.scrobble_enabled { "Enabled" } else { "Disabled" }
+                );
+            }
+            PaletteAction::MidiLearn(target) => {
+                self.midi_learn_target = Some(target);
+                self.message = format!(
+                    "MIDI Learn armed for {}: move a knob/fader on your USB MIDI controller",
+                    target.label()
+                );
+            }
+            PaletteAction::ClearMidiBindings => {
+                self.midi_cc_bindings.clear();
+                self.midi_learn_target = None;
+                self.commit_state();
+                self.message = "Cleared all MIDI CC controller bindings".to_owned();
+            }
+            PaletteAction::LoadPlaylist(name) => {
+                self.playlist_action(name, PlaylistOp::Load(LoadMode::Replace), false);
+            }
+        }
+    }
+
+    pub fn toggle_discovery_radio(&mut self) {
+        self.discovery_radio.enabled = !self.discovery_radio.enabled;
+        self.discovery_radio.track_started_at = Some(Instant::now());
+        self.discovery_radio.skipped_intro_for_gen = None;
+        self.discovery_radio.kept_current = false;
+        if self.discovery_radio.enabled {
+            self.message = format!(
+                "Discovery Radio ON ({}s clips, Alt+K to keep/star)",
+                self.discovery_radio.clip_secs
+            );
+            let playing = self
+                .controller
+                .as_ref()
+                .is_some_and(|c| matches!(c.current().state, crate::audio::State::Playing));
+            if !playing {
+                self.play_feeling_lucky();
+            }
+        } else {
+            self.message = format!(
+                "Discovery Radio OFF ({} tracks kept)",
+                self.discovery_radio.kept_count
+            );
+        }
+    }
+
+    pub fn keep_discovery_track(&mut self) {
+        self.discovery_radio.kept_current = true;
+        self.discovery_radio.kept_count = self.discovery_radio.kept_count.saturating_add(1);
+        if let Some(path) = self.active_marker_path() {
+            self.library.set_favorite(&path, true);
+            self.storage
+                .track_user_data
+                .entry(path.clone())
+                .and_modify(|e| e.0 = true)
+                .or_insert((true, 0));
+            if !self.storage.startup_options.no_save
+                && let Some(browser) = &self.browser
+            {
+                browser.set_track_favorite(path, true);
+            }
+        }
+        self.message = format!(
+            "Kept & starred track! (Discovery kept: {})",
+            self.discovery_radio.kept_count
+        );
+    }
+
+    pub fn open_abx_overlay(&mut self) {
+        use rand::Rng as _;
+        let is_midi = self
+            .controller
+            .as_ref()
+            .is_some_and(|c| matches!(c.current().track, Some(crate::audio::Track::Midi { .. })));
+        let (label_a, label_b, tracker_a, tracker_b) = if is_midi {
+            (
+                "SoundFont".to_owned(),
+                "OPL3 FM".to_owned(),
+                self.tracker_engine,
+                self.tracker_engine,
+            )
+        } else {
+            let engines = crate::audio::registry::available_tracker_engines();
+            if engines.len() < 2 {
+                self.message = "ABX test requires at least 2 tracker engines".to_owned();
+                return;
+            }
+            let a = if engines.contains(&self.tracker_engine) {
+                self.tracker_engine
+            } else {
+                engines[0]
+            };
+            let b = engines
+                .iter()
+                .copied()
+                .find(|&e| e != a)
+                .unwrap_or(engines[0]);
+            (a.label().to_owned(), b.label().to_owned(), a, b)
+        };
+        let x_is_b = rand::rng().random_bool(0.5);
+        self.overlay = Overlay::Abx(AbxState {
+            label_a,
+            label_b,
+            is_midi,
+            tracker_a,
+            tracker_b,
+            x_is_b,
+            active_slot: 0,
+            trials: 0,
+            correct: 0,
+            last_result: None,
+        });
+    }
+
+    pub fn abx_listen(&mut self, slot: u8) {
+        let Some((is_midi, use_b, tracker_a, tracker_b)) = (match &mut self.overlay {
+            Overlay::Abx(st) => {
+                st.active_slot = slot;
+                let use_b = match slot {
+                    0 => false,
+                    1 => true,
+                    _ => st.x_is_b,
+                };
+                Some((st.is_midi, use_b, st.tracker_a, st.tracker_b))
+            }
+            _ => None,
+        }) else {
+            return;
+        };
+        if is_midi {
+            self.midi_engine = if use_b {
+                crate::audio::MidiEngineChoice::YmfMidi
+            } else {
+                crate::audio::MidiEngineChoice::SoundFont
+            };
+            let _ = self.reload_current_for_engine_change(false);
+        } else {
+            self.tracker_engine = if use_b { tracker_b } else { tracker_a };
+            let _ = self.reload_current_for_engine_change(true);
+        }
+    }
+
+    pub fn abx_guess(&mut self, guess_b: bool) {
+        use rand::Rng as _;
+        if let Overlay::Abx(st) = &mut self.overlay {
+            let hit = st.x_is_b == guess_b;
+            st.trials = st.trials.saturating_add(1);
+            if hit {
+                st.correct = st.correct.saturating_add(1);
+            }
+            st.last_result = Some(hit);
+            st.x_is_b = rand::rng().random_bool(0.5);
+            st.active_slot = 2;
+        }
+        self.abx_listen(2);
+    }
+
+    pub fn apply_midi_cc(&mut self, channel: u8, cc: u8, value: u8) -> bool {
+        use crate::persistence::{MidiCcBinding, MidiCcTarget};
+        if let Some(target) = self.midi_learn_target.take() {
+            self.midi_cc_bindings.retain(|b| b.target != target);
+            self.midi_cc_bindings.push(MidiCcBinding {
+                channel: Some(channel),
+                cc,
+                target,
+            });
+            self.commit_state();
+            self.message = format!(
+                "MIDI Learned: Ch {} CC {cc} -> {}",
+                channel + 1,
+                target.label()
+            );
+            return true;
+        }
+        let Some(binding) = self
+            .midi_cc_bindings
+            .iter()
+            .copied()
+            .find(|b| b.cc == cc && b.channel.is_none_or(|c| c == channel))
+        else {
+            return false;
+        };
+        let norm = f32::from(value) / 127.0;
+        match binding.target {
+            MidiCcTarget::MasterVolume => {
+                if let Some(controller) = &mut self.controller {
+                    controller.set_gain(norm);
+                }
+            }
+            MidiCcTarget::EqBass => {
+                self.master_dsp.eq_enabled = true;
+                self.master_dsp.eq_low_db = (norm * 24.0 - 12.0).clamp(-12.0, 12.0);
+                self.live_mix.master_dsp = self.master_dsp.clone();
+                self.live_mix.revision = self.live_mix.revision.wrapping_add(1);
+                self.sync_live_mix();
+            }
+            MidiCcTarget::EqMid => {
+                self.master_dsp.eq_enabled = true;
+                self.master_dsp.eq_mid_db = (norm * 24.0 - 12.0).clamp(-12.0, 12.0);
+                self.live_mix.master_dsp = self.master_dsp.clone();
+                self.live_mix.revision = self.live_mix.revision.wrapping_add(1);
+                self.sync_live_mix();
+            }
+            MidiCcTarget::EqTreble => {
+                self.master_dsp.eq_enabled = true;
+                self.master_dsp.eq_high_db = (norm * 24.0 - 12.0).clamp(-12.0, 12.0);
+                self.live_mix.master_dsp = self.master_dsp.clone();
+                self.live_mix.revision = self.live_mix.revision.wrapping_add(1);
+                self.sync_live_mix();
+            }
+            MidiCcTarget::Varispeed => {
+                self.master_dsp.varispeed = (0.5 + norm * 1.5).clamp(0.5, 2.0);
+                self.live_mix.master_dsp = self.master_dsp.clone();
+                self.live_mix.revision = self.live_mix.revision.wrapping_add(1);
+                self.sync_live_mix();
+            }
+            MidiCcTarget::StereoSep => {
+                self.tracker_dsp.stereo_separation = (norm * 200.0).round() as u16;
+                self.live_mix.dsp = self.tracker_dsp.clone();
+                self.live_mix.revision = self.live_mix.revision.wrapping_add(1);
+                self.sync_live_mix();
+            }
+            MidiCcTarget::PlayPause if value >= 64 => self.play_pause(),
+            MidiCcTarget::NextTrack if value >= 64 => self.next_track(),
+            MidiCcTarget::PrevTrack if value >= 64 => self.previous_track(),
+            MidiCcTarget::MuteChannel(ch) if value >= 64 => {
+                self.toggle_channel_mute(usize::from(ch));
+            }
+            _ => {}
+        }
+        true
+    }
+
+    pub fn save_mute_preset(&mut self, slot: usize) {
+        if slot >= self.mute_presets.len() {
+            return;
+        }
+        let mut mask = 0u64;
+        for (ch, cfg) in self.live_mix.channels.iter().enumerate().take(64) {
+            if cfg.muted {
+                mask |= 1u64 << ch;
+            }
+        }
+        self.mute_presets[slot] = Some(mask);
+        self.message = format!("Saved mute preset [{}]", slot + 1);
+    }
+
+    pub fn recall_mute_preset(&mut self, slot: usize) {
+        let Some(Some(mask)) = self.mute_presets.get(slot).copied() else {
+            self.message = format!("Mute preset [{}] is empty (Shift+{} to save)", slot + 1, slot + 1);
+            return;
+        };
+        for (ch, cfg) in self.live_mix.channels.iter_mut().enumerate().take(64) {
+            cfg.muted = (mask & (1u64 << ch)) != 0;
+        }
+        self.live_mix.solo_mask = 0;
+        self.live_mix.revision = self.live_mix.revision.wrapping_add(1);
+        self.sync_live_mix();
+        self.message = format!("Recalled mute preset [{}]", slot + 1);
     }
 
     pub fn is_filter_editing(&self) -> bool {
@@ -1862,3 +2555,62 @@ use crate::{
     ui::player::VisualState,
 };
 use std::{path::PathBuf, time::Instant};
+
+/// Subsequence fuzzy scorer used by the Command Palette (`Ctrl+P` / `:`).
+/// Returns `Some(score)` when every character in `needle` appears in order in `hay`
+/// (case-insensitive), rewarding contiguous runs and word-boundary matches.
+pub(crate) fn fuzzy_subsequence_score(hay: &str, needle: &str) -> Option<u32> {
+    if needle.is_empty() {
+        return Some(1);
+    }
+    let hay_chars: Vec<char> = hay.chars().flat_map(char::to_lowercase).collect();
+    let needle_chars: Vec<char> = needle.chars().flat_map(char::to_lowercase).collect();
+    let mut hi = 0usize;
+    let mut score = 0u32;
+    let mut streak = 0u32;
+    for &nc in &needle_chars {
+        let mut found = None;
+        while hi < hay_chars.len() {
+            if hay_chars[hi] == nc {
+                found = Some(hi);
+                hi += 1;
+                break;
+            }
+            hi += 1;
+            streak = 0;
+        }
+        let pos = found?;
+        streak = streak.saturating_add(1);
+        score = score.saturating_add(10).saturating_add(streak.saturating_mul(6));
+        if pos == 0 || matches!(hay_chars[pos - 1], ' ' | ':' | '/' | '-' | '_') {
+            score = score.saturating_add(15);
+        }
+    }
+    Some(score)
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use super::fuzzy_subsequence_score;
+
+    #[test]
+    fn fuzzy_subsequence_ranks_word_starts_higher() {
+        let exact = fuzzy_subsequence_score("Live Record Mixdown", "rec");
+        let scattered = fuzzy_subsequence_score("Order Restart Check", "rec");
+        assert!(exact.is_some());
+        assert!(scattered.is_some());
+        assert!(exact > scattered);
+        assert!(fuzzy_subsequence_score("Visualizer", "xyz").is_none());
+    }
+
+    #[test]
+    fn binomial_p_value_matches_exact_tail() {
+        let p_half = super::binomial_p_value(4, 2);
+        // P(X >= 2 | n=4, p=0.5) = (6 + 4 + 1) / 16 = 11/16 = 0.6875
+        assert!((p_half - 0.6875).abs() < 1e-9);
+        let p_sig = super::binomial_p_value(8, 7);
+        // (8 + 1) / 256 = 9/256 = 0.03515625
+        assert!((p_sig - 9.0 / 256.0).abs() < 1e-9);
+        assert!(p_sig < 0.05);
+    }
+}

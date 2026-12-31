@@ -108,7 +108,7 @@ pub fn handle_paste(app: &mut App, text: String) -> bool {
         return true;
     }
     match &mut app.overlay {
-        Overlay::Seek { text: query } => {
+        Overlay::Seek { text: query } | Overlay::SettingText { text: query, .. } => {
             push_paste_bounded(query, &text, 4096);
             true
         }
@@ -195,6 +195,17 @@ pub fn handle_paste(app: &mut App, text: String) -> bool {
                 false
             }
         }
+        Overlay::CommandPalette { query, selected } => {
+            let cleaned = text.replace(['\r', '\n'], "");
+            if !cleaned.is_empty() {
+                push_paste_bounded(query, &cleaned, 128);
+                app.modal_cursor = query.len();
+                *selected = 0;
+                true
+            } else {
+                false
+            }
+        }
         Overlay::None
         | Overlay::Help { .. }
         | Overlay::Info { .. }
@@ -205,7 +216,9 @@ pub fn handle_paste(app: &mut App, text: String) -> bool {
         | Overlay::OutputRecovery
         | Overlay::Error(_)
         | Overlay::Bookmarks { .. }
-        | Overlay::SettingPicker { .. } => {
+        | Overlay::SettingPicker { .. }
+        | Overlay::Abx(_)
+        | Overlay::Stats => {
             app.paste_paths(text);
             true
         }
@@ -235,6 +248,69 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
     app.modal_cursor = usize::MAX;
     if app.is_filter_editing() {
         text_edit::inline_filter(app, key);
+        return;
+    }
+    if key.kind == KeyEventKind::Press
+        && key.modifiers == KeyModifiers::CONTROL
+        && matches!(key.code, crossterm::event::KeyCode::Char('p' | 'P'))
+    {
+        app.open_command_palette();
+        return;
+    }
+    if key.kind == KeyEventKind::Press
+        && key.modifiers == KeyModifiers::CONTROL
+        && matches!(key.code, crossterm::event::KeyCode::Char('m' | 'M'))
+    {
+        app.mini_mode = !app.mini_mode;
+        return;
+    }
+    if key.kind == KeyEventKind::Press
+        && !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        && matches!(key.code, crossterm::event::KeyCode::Char(':'))
+    {
+        app.open_command_palette();
+        return;
+    }
+    if key.kind == KeyEventKind::Press
+        && key.modifiers == KeyModifiers::ALT
+        && matches!(key.code, crossterm::event::KeyCode::Char('p' | 'P'))
+    {
+        app.export_vfd_snapshot();
+        return;
+    }
+    if key.kind == KeyEventKind::Press
+        && key.modifiers == KeyModifiers::ALT
+        && matches!(key.code, crossterm::event::KeyCode::Char('r' | 'R'))
+    {
+        app.toggle_live_recording();
+        return;
+    }
+    if key.kind == KeyEventKind::Press
+        && key.modifiers == KeyModifiers::ALT
+        && matches!(key.code, crossterm::event::KeyCode::Char('l' | 'L'))
+    {
+        app.play_feeling_lucky();
+        return;
+    }
+    if key.kind == KeyEventKind::Press
+        && key.modifiers == KeyModifiers::ALT
+        && matches!(key.code, crossterm::event::KeyCode::Char('d' | 'D'))
+    {
+        app.toggle_discovery_radio();
+        return;
+    }
+    if key.kind == KeyEventKind::Press
+        && key.modifiers == KeyModifiers::ALT
+        && matches!(key.code, crossterm::event::KeyCode::Char('k' | 'K'))
+    {
+        app.keep_discovery_track();
+        return;
+    }
+    if key.kind == KeyEventKind::Press
+        && key.modifiers == KeyModifiers::ALT
+        && matches!(key.code, crossterm::event::KeyCode::Char('x' | 'X'))
+    {
+        app.open_abx_overlay();
         return;
     }
     if key.kind == KeyEventKind::Press

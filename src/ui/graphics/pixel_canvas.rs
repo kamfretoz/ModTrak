@@ -530,3 +530,79 @@ pub fn draw_channel_scope_into(
         canvas.stroke_path(&path, 1.0, color, LineJoin::Round, LineCap::Round);
     }
 }
+
+impl PixelCanvas {
+    /// Encodes the RGBA pixel buffer as a standard 8-bit RGBA PNG using `flate2` + `crc32fast`.
+    pub fn encode_png(&self) -> std::io::Result<Vec<u8>> {
+        use flate2::{Compression, write::ZlibEncoder};
+        use std::io::Write as _;
+
+        if self.width == 0 || self.height == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "cannot encode empty PixelCanvas to PNG",
+            ));
+        }
+        let expected = (self.width as usize)
+            .saturating_mul(self.height as usize)
+            .saturating_mul(4);
+        if self.data.len() < expected {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "PixelCanvas buffer shorter than width * height * 4",
+            ));
+        }
+
+        let write_chunk = |out: &mut Vec<u8>, chunk_type: &[u8; 4], payload: &[u8]| {
+            out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+            let crc_start = out.len();
+            out.extend_from_slice(chunk_type);
+            out.extend_from_slice(payload);
+            let crc = crc32fast::hash(&out[crc_start..]);
+            out.extend_from_slice(&crc.to_be_bytes());
+        };
+
+        let mut png = Vec::with_capacity(expected / 2 + 64);
+        png.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
+
+        let mut ihdr = [0u8; 13];
+        ihdr[0..4].copy_from_slice(&self.width.to_be_bytes());
+        ihdr[4..8].copy_from_slice(&self.height.to_be_bytes());
+        ihdr[8] = 8; // 8-bit depth
+        ihdr[9] = 6; // RGBA color type
+        write_chunk(&mut png, b"IHDR", &ihdr);
+
+        let row_bytes = (self.width as usize) * 4;
+        let mut zlib = ZlibEncoder::new(Vec::new(), Compression::fast());
+        for y in 0..(self.height as usize) {
+            zlib.write_all(&[0u8])?; // Filter type 0 (None)
+            let start = y * row_bytes;
+            zlib.write_all(&self.data[start..start + row_bytes])?;
+        }
+        let compressed = zlib.finish()?;
+        write_chunk(&mut png, b"IDAT", &compressed);
+        write_chunk(&mut png, b"IEND", &[]);
+        Ok(png)
+    }
+
+    pub fn write_png_file(&self, path: &std::path::Path) -> std::io::Result<()> {
+        let png = self.encode_png()?;
+        std::fs::write(path, png)
+    }
+}
+
+#[cfg(test)]
+mod png_tests {
+    use super::*;
+
+    #[test]
+    fn encode_png_emits_valid_signature_and_chunks() {
+        let mut canvas = PixelCanvas::default();
+        canvas.resize_clear(4, 3, Rgba::rgb([0x12, 0x34, 0x56]));
+        let bytes = canvas.encode_png().unwrap_or_default();
+        assert_eq!(&bytes[0..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+        assert_eq!(&bytes[12..16], b"IHDR");
+        assert!(bytes.windows(4).any(|w| w == b"IDAT"));
+        assert!(bytes.windows(4).any(|w| w == b"IEND"));
+    }
+}

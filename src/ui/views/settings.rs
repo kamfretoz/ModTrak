@@ -40,6 +40,10 @@ pub enum SettingId {
     MasterReverb,
     MasterChorus,
     MasterStereoSwap,
+    MasterBs2b,
+    MasterColorProfile,
+    MasterVarispeed,
+    MasterVinylBrake,
     // Engines > Tracker
     TrackerEngine,
     StereoSeparation,
@@ -54,15 +58,22 @@ pub enum SettingId {
     MidiEngine,
     Soundfont,
     OplBank,
+    CustomOplBank,
     MidiOutPort,
     MidiInPort,
+    MidiCcBindings,
     // Engines > Chiptune
     SidSilenceTimeout,
     SkipShortSubsongs,
+    SidClock,
+    SidFilter,
+    SnesEchoMute,
+    NesClock,
     // Playback
     LoopPolicy,
     LoopCount,
     FadeoutSecs,
+    CrossfadeSecs,
     MidiLoopPolicy,
     Repeat,
     Shuffle,
@@ -106,6 +117,10 @@ pub enum SettingId {
     Scrolloff,
     MouseEnabled,
     MprisEnabled,
+    DiscordRpcEnabled,
+    DiscordClientId,
+    ScrobbleEnabled,
+    ListenBrainzToken,
     DesktopAlerts,
     About,
     ResetDefaults,
@@ -188,6 +203,30 @@ pub const SETTINGS_SPECS: &[SettingSpec] = &[
         subtab: 1,
         group: Some("Effects"),
     },
+    SettingSpec {
+        id: SettingId::MasterBs2b,
+        category: SettingsCategory::Audio,
+        subtab: 1,
+        group: Some("Effects"),
+    },
+    SettingSpec {
+        id: SettingId::MasterColorProfile,
+        category: SettingsCategory::Audio,
+        subtab: 1,
+        group: Some("Effects"),
+    },
+    SettingSpec {
+        id: SettingId::MasterVarispeed,
+        category: SettingsCategory::Audio,
+        subtab: 1,
+        group: Some("Effects"),
+    },
+    SettingSpec {
+        id: SettingId::MasterVinylBrake,
+        category: SettingsCategory::Audio,
+        subtab: 1,
+        group: Some("Effects"),
+    },
     // Engines > Tracker
     SettingSpec {
         id: SettingId::TrackerEngine,
@@ -263,6 +302,12 @@ pub const SETTINGS_SPECS: &[SettingSpec] = &[
         group: Some("MIDI"),
     },
     SettingSpec {
+        id: SettingId::CustomOplBank,
+        category: SettingsCategory::Engines,
+        subtab: 1,
+        group: Some("MIDI"),
+    },
+    SettingSpec {
         id: SettingId::MidiOutPort,
         category: SettingsCategory::Engines,
         subtab: 1,
@@ -270,6 +315,12 @@ pub const SETTINGS_SPECS: &[SettingSpec] = &[
     },
     SettingSpec {
         id: SettingId::MidiInPort,
+        category: SettingsCategory::Engines,
+        subtab: 1,
+        group: Some("MIDI"),
+    },
+    SettingSpec {
+        id: SettingId::MidiCcBindings,
         category: SettingsCategory::Engines,
         subtab: 1,
         group: Some("MIDI"),
@@ -283,6 +334,30 @@ pub const SETTINGS_SPECS: &[SettingSpec] = &[
     },
     SettingSpec {
         id: SettingId::SkipShortSubsongs,
+        category: SettingsCategory::Engines,
+        subtab: 2,
+        group: Some("Chiptune"),
+    },
+    SettingSpec {
+        id: SettingId::SidClock,
+        category: SettingsCategory::Engines,
+        subtab: 2,
+        group: Some("Chiptune"),
+    },
+    SettingSpec {
+        id: SettingId::SidFilter,
+        category: SettingsCategory::Engines,
+        subtab: 2,
+        group: Some("Chiptune"),
+    },
+    SettingSpec {
+        id: SettingId::SnesEchoMute,
+        category: SettingsCategory::Engines,
+        subtab: 2,
+        group: Some("Chiptune"),
+    },
+    SettingSpec {
+        id: SettingId::NesClock,
         category: SettingsCategory::Engines,
         subtab: 2,
         group: Some("Chiptune"),
@@ -302,6 +377,12 @@ pub const SETTINGS_SPECS: &[SettingSpec] = &[
     },
     SettingSpec {
         id: SettingId::FadeoutSecs,
+        category: SettingsCategory::Playback,
+        subtab: 0,
+        group: None,
+    },
+    SettingSpec {
+        id: SettingId::CrossfadeSecs,
         category: SettingsCategory::Playback,
         subtab: 0,
         group: None,
@@ -546,6 +627,30 @@ pub const SETTINGS_SPECS: &[SettingSpec] = &[
         group: None,
     },
     SettingSpec {
+        id: SettingId::DiscordRpcEnabled,
+        category: SettingsCategory::System,
+        subtab: 0,
+        group: None,
+    },
+    SettingSpec {
+        id: SettingId::DiscordClientId,
+        category: SettingsCategory::System,
+        subtab: 0,
+        group: None,
+    },
+    SettingSpec {
+        id: SettingId::ScrobbleEnabled,
+        category: SettingsCategory::System,
+        subtab: 0,
+        group: None,
+    },
+    SettingSpec {
+        id: SettingId::ListenBrainzToken,
+        category: SettingsCategory::System,
+        subtab: 0,
+        group: None,
+    },
+    SettingSpec {
         id: SettingId::DesktopAlerts,
         category: SettingsCategory::System,
         subtab: 0,
@@ -636,6 +741,10 @@ pub fn setting_meta(id: SettingId) -> (&'static str, &'static str, Option<&'stat
         SettingId::MasterReverb => ("Reverb", "Wet mix (0-100%)", None),
         SettingId::MasterChorus => ("Chorus", "Stereo wet mix (0-100%)", None),
         SettingId::MasterStereoSwap => ("Swap L/R", "Swap left and right stereo output channels", None),
+        SettingId::MasterBs2b => ("Headphone Crossfeed", "Bauer BS2B crossfeed for hard-panned stereo", None),
+        SettingId::MasterColorProfile => ("Retro Color", "Cassette, Sound Blaster 8-bit, CRT TV, or Game Boy", None),
+        SettingId::MasterVarispeed => ("Tape Varispeed", "Coupled speed & pitch across all formats (0.5x-2.0x)", None),
+        SettingId::MasterVinylBrake => ("Vinyl Brake", "Spin-down deceleration on pause/stop", None),
         SettingId::TrackerEngine => (
             "Engine",
             "Auto picks PT2, FT2, ST3, or IT2 by format",
@@ -688,14 +797,28 @@ pub fn setting_meta(id: SettingId) -> (&'static str, &'static str, Option<&'stat
             Some("b"),
         ),
         SettingId::OplBank => ("OPL3 Bank", "Built-in FM patch bank for OPL3", None),
+        SettingId::CustomOplBank => (
+            "Custom OPL Bank",
+            "External .wopl/.op2/.ad/.opl/.tmb path (set in settings.toml; Enter clears)",
+            None,
+        ),
         SettingId::MidiOutPort => ("MIDI Out Port", "External MIDI destination", Some("F5")),
         SettingId::MidiInPort => ("MIDI In Port", "Live MIDI controller input", Some("F5")),
+        SettingId::MidiCcBindings => (
+            "MIDI CC Bindings",
+            "Learned hardware controller CC mappings (Enter clears)",
+            None,
+        ),
         SettingId::SidSilenceTimeout => {
             ("SID Silence Timeout", "Stop SID track after silence", None)
         }
         SettingId::SkipShortSubsongs => {
             ("Skip Short Subsongs", "Skip subsongs under 4s (SFX)", None)
         }
+        SettingId::SidClock => ("SID Clock", "Force PAL (50 Hz) or NTSC (60 Hz) SID timing", None),
+        SettingId::SidFilter => ("SID Filter", "Enable MOS 6581/8580 analog filter routing", None),
+        SettingId::SnesEchoMute => ("SNES Echo Mute", "Mute the S-DSP Echo/reverb bus independently", None),
+        SettingId::NesClock => ("NES Clock", "Force NTSC (60 Hz) or PAL (50 Hz) NES APU timing", None),
         SettingId::AllowQueueDuplicates => {
             ("Allow Duplicates", "Allow same track twice in queue", None)
         }
@@ -708,6 +831,11 @@ pub fn setting_meta(id: SettingId) -> (&'static str, &'static str, Option<&'stat
         SettingId::FadeoutSecs => (
             "Fadeout Duration",
             "Default fadeout seconds on loop end / export",
+            None,
+        ),
+        SettingId::CrossfadeSecs => (
+            "Crossfade",
+            "Equal-power crossfade seconds between tracks (0 = gapless)",
             None,
         ),
         SettingId::PatternHexRows => (
@@ -836,6 +964,26 @@ pub fn setting_meta(id: SettingId) -> (&'static str, &'static str, Option<&'stat
             "Notify on track change or timer end when unfocused",
             None,
         ),
+        SettingId::DiscordRpcEnabled => (
+            "Discord Rich Presence",
+            "Broadcast track over discord-ipc",
+            None,
+        ),
+        SettingId::DiscordClientId => (
+            "Discord Client ID",
+            "Application Client ID for Rich Presence (Enter to edit)",
+            None,
+        ),
+        SettingId::ScrobbleEnabled => (
+            "Scrobbling (ListenBrainz)",
+            "Queue plays offline and submit with a ListenBrainz token",
+            None,
+        ),
+        SettingId::ListenBrainzToken => (
+            "ListenBrainz Token",
+            "User token for scrobble submissions (Enter to edit)",
+            None,
+        ),
         SettingId::About => (
             "About ModTrak",
             "Version, engines, config paths, license",
@@ -865,7 +1013,7 @@ fn is_conditionally_visible(app: &App, id: SettingId) -> bool {
             app.midi_engine,
             MidiEngineChoice::Auto | MidiEngineChoice::SoundFont
         ),
-        SettingId::OplBank => matches!(
+        SettingId::OplBank | SettingId::CustomOplBank => matches!(
             app.midi_engine,
             MidiEngineChoice::Auto | MidiEngineChoice::YmfMidi
         ),
@@ -1128,6 +1276,31 @@ fn label_and_value(app: &App, id: SettingId) -> (&'static str, String, bool) {
             format_on_off(app.mpris_enabled, ascii),
             app.mpris_enabled,
         ),
+        SettingId::DiscordRpcEnabled => (
+            label,
+            format_on_off(app.discord_rpc_enabled, ascii),
+            app.discord_rpc_enabled,
+        ),
+        SettingId::DiscordClientId => {
+            let text = match &app.discord_client_id {
+                Some(id) if !id.trim().is_empty() => format!("{} [Edit]", safe_text(id.trim())),
+                _ => "None [Edit]".to_owned(),
+            };
+            (label, text, app.discord_client_id.is_some())
+        }
+        SettingId::ScrobbleEnabled => (
+            label,
+            format_on_off(app.scrobble_enabled, ascii),
+            app.scrobble_enabled,
+        ),
+        SettingId::ListenBrainzToken => {
+            let set = app
+                .listenbrainz_token
+                .as_deref()
+                .is_some_and(|t| !t.trim().is_empty());
+            let text = if set { "Set [Edit]" } else { "None [Edit]" };
+            (label, text.to_owned(), set)
+        }
         SettingId::SleepTimer => (
             label,
             format!("< {} >", app.sleep_timer.preset.label()),
@@ -1231,6 +1404,15 @@ fn label_and_value(app: &App, id: SettingId) -> (&'static str, String, bool) {
             format!("< {:.1}s >", app.tracker_dsp.fadeout_secs),
             false,
         ),
+        SettingId::CrossfadeSecs => {
+            let secs = app.master_dsp.crossfade_secs;
+            let text = if secs <= 0.01 {
+                "Off (Gapless)".to_owned()
+            } else {
+                format!("{secs:.1}s")
+            };
+            (label, format!("< {text} >"), false)
+        }
         SettingId::PatternHexRows => (
             label,
             format_on_off(app.pattern_hex_rows, ascii),
@@ -1259,6 +1441,26 @@ fn label_and_value(app: &App, id: SettingId) -> (&'static str, String, bool) {
             label,
             format_on_off(app.skip_short_subsongs, ascii),
             app.skip_short_subsongs,
+        ),
+        SettingId::SidClock => (
+            label,
+            format!("< {} >", app.chip_dsp.sid_clock.label()),
+            false,
+        ),
+        SettingId::SidFilter => (
+            label,
+            format_on_off(app.chip_dsp.sid_filter, ascii),
+            app.chip_dsp.sid_filter,
+        ),
+        SettingId::SnesEchoMute => (
+            label,
+            format_on_off(app.chip_dsp.snes_echo_mute, ascii),
+            app.chip_dsp.snes_echo_mute,
+        ),
+        SettingId::NesClock => (
+            label,
+            format!("< {} >", app.chip_dsp.nes_clock.label()),
+            false,
         ),
         SettingId::AllowQueueDuplicates => (
             label,
@@ -1308,6 +1510,26 @@ fn label_and_value(app: &App, id: SettingId) -> (&'static str, String, bool) {
             format_on_off(app.master_dsp.stereo_swap, ascii),
             app.master_dsp.stereo_swap,
         ),
+        SettingId::MasterBs2b => (
+            label,
+            format!("< {} >", app.master_dsp.bs2b.label()),
+            false,
+        ),
+        SettingId::MasterColorProfile => (
+            label,
+            format!("< {} >", app.master_dsp.color_profile.label()),
+            false,
+        ),
+        SettingId::MasterVarispeed => (
+            label,
+            format!("< {:.2}x >", app.master_dsp.varispeed),
+            false,
+        ),
+        SettingId::MasterVinylBrake => (
+            label,
+            format_on_off(app.master_dsp.vinyl_brake, ascii),
+            app.master_dsp.vinyl_brake,
+        ),
         SettingId::MidiEngine => (label, format!("< {} >", app.midi_engine.label()), false),
         SettingId::MidiOutPort => {
             let text = match &app.midi_out_port {
@@ -1323,12 +1545,34 @@ fn label_and_value(app: &App, id: SettingId) -> (&'static str, String, bool) {
             };
             (label, format!("< {text} >"), false)
         }
+        SettingId::MidiCcBindings => {
+            let n = app.midi_cc_bindings.len();
+            let text = if n == 0 {
+                "None".to_owned()
+            } else {
+                format!("{n} bound [Clear]")
+            };
+            (label, text, n > 0)
+        }
         SettingId::OplBank => {
             let bank_text = crate::audio::registry::opl_bank_name(app.opl_bank).map_or_else(
                 || format!("Bank {}", app.opl_bank),
                 |name| format!("{}: {name}", app.opl_bank),
             );
             (label, format!("< {bank_text} >"), false)
+        }
+        SettingId::CustomOplBank => {
+            let text = match &app.custom_opl_bank {
+                Some(path) => {
+                    let name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("custom bank");
+                    format!("{} [Edit]", safe_text(name))
+                }
+                None => "None [Edit]".to_owned(),
+            };
+            (label, text, app.custom_opl_bank.is_some())
         }
         SettingId::LibraryFolders => {
             let n = app.library_sources.len();
@@ -1629,6 +1873,36 @@ pub fn enum_options(app: &App, id: SettingId) -> Option<Vec<(String, bool, bool)
                     m.label().to_owned(),
                     app.tracker_dsp.dither == m,
                     m == modtrak_audio_core::DitherMode::Auto,
+                )
+            })
+            .collect(),
+        SettingId::MasterBs2b => modtrak_audio_core::Bs2bPreset::ALL
+            .into_iter()
+            .map(|m| {
+                (
+                    m.label().to_owned(),
+                    app.master_dsp.bs2b == m,
+                    m == modtrak_audio_core::Bs2bPreset::Off,
+                )
+            })
+            .collect(),
+        SettingId::MasterColorProfile => modtrak_audio_core::ColorProfile::ALL
+            .into_iter()
+            .map(|m| {
+                (
+                    m.label().to_owned(),
+                    app.master_dsp.color_profile == m,
+                    m == modtrak_audio_core::ColorProfile::Off,
+                )
+            })
+            .collect(),
+        SettingId::SidClock => modtrak_audio_core::ChipClockOverride::ALL
+            .into_iter()
+            .map(|m| {
+                (
+                    m.label().to_owned(),
+                    app.chip_dsp.sid_clock == m,
+                    m == modtrak_audio_core::ChipClockOverride::Auto,
                 )
             })
             .collect(),

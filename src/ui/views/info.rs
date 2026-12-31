@@ -740,6 +740,7 @@ fn resolve_tracker_and_midi<'a>(
         Some(Ok(InspectedFileInfo::Tracker {
             metadata,
             duration_seconds,
+            ..
         })) => (
             loaded.and_then(|s| s.active_engine),
             Some(metadata),
@@ -1142,6 +1143,7 @@ fn append_track_details(
             metadata: meta,
             stil,
             buglist,
+            nfo,
         }) = midi_info
         {
             lines.push(kv_line(
@@ -1222,6 +1224,9 @@ fn append_track_details(
                     )));
                 }
             }
+            if let Some((nfo_name, nfo_text)) = nfo {
+                push_nfo_section(app, lines, nfo_name, nfo_text, width);
+            }
         }
         return;
     }
@@ -1248,6 +1253,7 @@ fn append_track_details(
             duration_seconds,
             events,
             channels,
+            ..
         }) = midi_info
         {
             lines.push(kv_line(
@@ -1408,6 +1414,32 @@ fn append_track_details(
         lines.push(Line::from(Span::styled(
             "Reading tracker metadata...",
             Style::default().fg(ink(app, MUTED)),
+        )));
+    }
+    if let Some(Ok(info)) = app.file_info_cache.get(path)
+        && let Some((nfo_name, nfo_text)) = info.nfo()
+    {
+        push_nfo_section(app, lines, nfo_name, nfo_text, width);
+    }
+}
+
+fn push_nfo_section(
+    app: &App,
+    lines: &mut Vec<Line<'static>>,
+    nfo_name: &str,
+    nfo_text: &str,
+    width: usize,
+) {
+    lines.push(blank_line());
+    lines.push(section_line(
+        app,
+        &format!("Release Info ({})", safe_text(nfo_name)),
+        width,
+    ));
+    for raw in nfo_text.lines().take(64) {
+        lines.push(Line::from(Span::styled(
+            clip_ellipsis(&safe_text(raw), width, app.ascii_mode).into_owned(),
+            Style::default().fg(ink(app, TEXT)),
         )));
     }
 }

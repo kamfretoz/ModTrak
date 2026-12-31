@@ -26,16 +26,20 @@ use crate::ui::{
 };
 use crate::{app::Visual, persistence::UiDensity};
 
-const VISUAL_MODES: [(Visual, &str, &str); 9] = [
+const VISUAL_MODES: [(Visual, &str, &str); 13] = [
     (Visual::Vfd, "VFD", "VFD"),
     (Visual::Dash, "Dashboard", "Dash"),
     (Visual::Scope, "Oscilloscope", "Scope"),
     (Visual::Levels, "Levels", "Lvl"),
+    (Visual::AnalogVu, "Analog VU", "VU"),
     (Visual::Goniometer, "Goniometer", "Gonio"),
     (Visual::Spectrum, "Spectrum", "Spec"),
     (Visual::OctaveRta, "31-Band RTA", "RTA"),
     (Visual::Spectrogram, "Spectrogram", "Spectro"),
+    (Visual::Chromagram, "Chromagram", "Chroma"),
     (Visual::NoteDots, "Pitch Roll", "Pitch"),
+    (Visual::Keyboard, "88-Key Piano", "Keys"),
+    (Visual::Demoscene, "Demoscene", "Demo"),
 ];
 
 fn visible_modes(
@@ -55,9 +59,9 @@ fn visible_modes(
 const fn mode_group(mode: Visual) -> u8 {
     match mode {
         Visual::Vfd | Visual::Dash => 0,
-        Visual::Scope | Visual::Levels | Visual::Goniometer => 1,
-        Visual::Spectrum | Visual::OctaveRta | Visual::Spectrogram => 2,
-        Visual::NoteDots => 3,
+        Visual::Scope | Visual::Levels | Visual::AnalogVu | Visual::Goniometer => 1,
+        Visual::Spectrum | Visual::OctaveRta | Visual::Spectrogram | Visual::Chromagram => 2,
+        Visual::NoteDots | Visual::Keyboard | Visual::Demoscene => 3,
     }
 }
 
@@ -268,6 +272,19 @@ pub(in crate::ui) fn render(
             view.ascii_mode,
             Style::default().fg(ink_flag(view.ascii_mode, MUTED)),
         );
+    } else if view.visual == Visual::Keyboard
+        && let Some(midi) = view.midi_notes
+    {
+        let active: Vec<(u8, u8)> = midi
+            .viewport(view.playback_secs - 0.05, view.playback_secs + 0.05)
+            .filter(|n| {
+                n.start_seconds <= view.playback_secs
+                    && n.end_seconds >= view.playback_secs
+                    && (view.muted_mask & (1_u64 << u64::from(n.channel.min(63)))) == 0
+            })
+            .map(|n| (n.pitch, n.channel))
+            .collect();
+        super::extras::render_keyboard(frame.buffer_mut(), plot, &active, view.ascii_mode);
     } else if view.visual == Visual::NoteDots
         && let Some(midi) = view.midi_notes
     {

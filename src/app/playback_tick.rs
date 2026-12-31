@@ -53,6 +53,9 @@ impl App {
                 .as_ref()
                 .is_some_and(|c| matches!(c.current().state, State::Playing));
             for msg in midi_msgs {
+                if msg.command == 0xB0 && self.apply_midi_cc(msg.channel, msg.data1, msg.data2) {
+                    continue;
+                }
                 if is_playing {
                     if let Some(controller) = &self.controller {
                         controller.send_live_midi(msg, selected_inst);
@@ -66,8 +69,27 @@ impl App {
             self.commit_state();
         }
         changed |= self.drain_analyzer_taps(now);
+        if let Some(snapshot) = self.controller.as_ref().map(|c| c.current()) {
+            let gen_id = snapshot.generation.0;
+            if self.scrubber_gen != Some(gen_id) {
+                self.scrubber_gen = Some(gen_id);
+                self.scrubber_envelope = [0; 128];
+            }
+            if matches!(snapshot.state, State::Playing)
+                && let Some(dur) = snapshot.duration.filter(|d| d.is_finite() && *d > 0.0)
+            {
+                let ratio = (snapshot.seconds / dur).clamp(0.0, 0.9999);
+                let bucket = ((ratio * 128.0) as usize).min(127);
+                let peak = self.dsp_levels.peak[0].max(self.dsp_levels.peak[1]).clamp(0.0, 1.0);
+                let quantized = (peak * 255.0).round() as u8;
+                if quantized > self.scrubber_envelope[bucket] {
+                    self.scrubber_envelope[bucket] = quantized;
+                }
+            }
+        }
         self.enforce_loops();
         changed |= self.tick_timer_at(now);
+        changed |= self.tick_discovery_radio(now);
         changed |= self.tick_visual_cycle_at(now);
         if self.message_until.is_some_and(|until| now >= until) {
             self.message_until = None;
@@ -151,6 +173,27 @@ impl App {
                         self.analyzer = Some(analyzer);
                     }
                     self.queue_track_alert_at(&snapshot, now);
+                    if self.discord_rpc_enabled {
+                        let title = snapshot
+                            .metadata
+                            .as_ref()
+                            .map(|m| m.title.clone())
+                            .filter(|s| !s.trim().is_empty())
+                            .or_else(|| {
+                                snapshot
+                                    .track
+                                    .as_ref()
+                                    .and_then(|t| t.path().file_name())
+                                    .map(|n| n.to_string_lossy().into_owned())
+                            })
+                            .unwrap_or_else(|| "ModTrak".to_owned());
+                        let fmt = snapshot
+                            .metadata
+                            .as_ref()
+                            .map(|m| m.format.clone())
+                            .unwrap_or_else(|| "Tracker / Chiptune".to_owned());
+                        self.integrations.update_presence(title, fmt, true);
+                    }
                     if let Some(subsong) =
                         self.storage.pending_subsong.take().filter(|&idx| idx > 0)
                     {
@@ -235,6 +278,35 @@ impl App {
                             .and_then(|c| c.stats())
                             .is_none_or(|s| s.fault.is_none()) =>
                 {
+                    if self.scrobble_enabled
+                        && let Some(snap) = self.controller.as_ref().map(|c| c.current())
+                    {
+                        let title = snap
+                            .metadata
+                            .as_ref()
+                            .map(|m| m.title.clone())
+                            .filter(|s| !s.trim().is_empty())
+                            .or_else(|| {
+                                snap.track
+                                    .as_ref()
+                                    .and_then(|t| t.path().file_name())
+                                    .map(|n| n.to_string_lossy().into_owned())
+                            })
+                            .unwrap_or_default();
+                        if !title.is_empty() {
+                            let artist = snap
+                                .metadata
+                                .as_ref()
+                                .map(|m| m.extra.artist.clone())
+                                .unwrap_or_default();
+                            let fmt = snap
+                                .metadata
+                                .as_ref()
+                                .map(|m| m.format.clone())
+                                .unwrap_or_default();
+                            self.integrations.record_scrobble(title, artist, fmt);
+                        }
+                    }
                     if self.sleep_timer.is_end_of_track() {
                         let _ = self
                             .sleep_timer
@@ -317,7 +389,12 @@ impl App {
                     }
                 }
                 Visual::Goniometer => flags |= DEMAND_XY,
-                Visual::Levels | Visual::NoteDots => {}
+                Visual::Levels
+                | Visual::NoteDots
+                | Visual::Keyboard
+                | Visual::Chromagram
+                | Visual::AnalogVu
+                | Visual::Demoscene => {}
             }
         }
         if self.visual_deck && self.deck_panel_policy != crate::persistence::DeckPanelPolicy::Off {
@@ -635,6 +712,7 @@ impl App {
                     engine: self.midi_engine,
                     bank,
                     opl_bank: self.opl_bank,
+                    custom_opl_bank: self.custom_opl_bank.clone(),
                     midi_out_port: self.midi_out_port.clone(),
                 })
             } else {
@@ -732,5 +810,43 @@ impl App {
         if self.desktop_alerts && self.dispatch_os_alerts {
             self.alerts.send(title, body);
         }
+    }
+
+    fn tick_discovery_radio(&mut self, now: Instant) -> bool {
+        if !self.discovery_radio.enabled || self.discovery_radio.kept_current {
+            return false;
+        }
+        let Some(snapshot) = self.controller.as_ref().map(|c| c.current()) else {
+            return false;
+        };
+        if !matches!(snapshot.state, State::Playing) {
+            return false;
+        }
+        let gen_id = snapshot.generation.0;
+        let skip_intro = f64::from(self.discovery_radio.skip_intro_secs);
+        let clip = f64::from(self.discovery_radio.clip_secs.max(5));
+        if self.discovery_radio.skipped_intro_for_gen != Some(gen_id) {
+            self.discovery_radio.skipped_intro_for_gen = Some(gen_id);
+            self.discovery_radio.track_started_at = Some(now);
+            if snapshot
+                .duration
+                .is_some_and(|d| d.is_finite() && d > skip_intro + clip + 5.0)
+                && snapshot.seconds < skip_intro
+            {
+                let _ = self.seek_to(skip_intro);
+                return true;
+            }
+        }
+        let elapsed = self
+            .discovery_radio
+            .track_started_at
+            .map_or(Duration::ZERO, |t| now.saturating_duration_since(t));
+        if elapsed >= Duration::from_secs(u64::from(self.discovery_radio.clip_secs.max(5))) {
+            self.discovery_radio.track_started_at = Some(now);
+            self.discovery_radio.kept_current = false;
+            self.play_feeling_lucky();
+            return true;
+        }
+        false
     }
 }

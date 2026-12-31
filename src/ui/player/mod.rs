@@ -1,9 +1,10 @@
 pub(super) mod deck;
 mod deck_scope;
+mod extras;
 mod spectrum;
 pub(in crate::ui) use spectrum::TrackerNoteDots;
 pub(super) mod transport;
-pub(in crate::ui) mod vfd;
+pub(crate) mod vfd;
 pub(super) mod visualizer;
 
 use std::{
@@ -150,6 +151,8 @@ pub struct VisualState {
     vfd_ballistics: vfd::VfdBallistics,
     note_dots: std::collections::VecDeque<Vec<(u8, u8, u8)>>,
     note_dots_cap: usize,
+    key_tracker: crate::analysis::chroma::KeyTracker,
+    demoscene_origin: Instant,
 }
 
 struct Outgoing {
@@ -202,6 +205,8 @@ impl VisualState {
             vfd_ballistics: vfd::VfdBallistics::default(),
             note_dots: std::collections::VecDeque::with_capacity(256),
             note_dots_cap: 256,
+            key_tracker: crate::analysis::chroma::KeyTracker::default(),
+            demoscene_origin: Instant::now(),
         }
     }
 
@@ -670,6 +675,7 @@ impl VisualState {
                 self.ascii,
                 self.safe_glyphs,
             ),
+            Visual::Keyboard | Visual::Chromagram | Visual::AnalogVu | Visual::Demoscene => {}
             Visual::Dash => render_dash(
                 &mut buffer,
                 plot,
@@ -741,6 +747,10 @@ impl VisualState {
                 Visual::Levels => "LEVELS",
                 Visual::Goniometer => "GONIO",
                 Visual::NoteDots => "PITCH",
+                Visual::Keyboard => "KEYS",
+                Visual::Chromagram => "CHROMA",
+                Visual::AnalogVu => "VU",
+                Visual::Demoscene => "DEMO",
                 Visual::Dash => "DASH",
             }
         } else {
@@ -826,6 +836,35 @@ impl VisualState {
             tel: telemetry,
         };
         vfd::render_vfd(plot, &frame, target)
+    }
+
+    pub(crate) fn export_vfd_postcard_png(
+        &self,
+        telemetry: &vfd::VfdTelemetry<'_>,
+        theme: crate::persistence::Theme,
+        width: u32,
+        height: u32,
+        path: &std::path::Path,
+    ) -> std::io::Result<()> {
+        let levels = self
+            .snapshot
+            .as_ref()
+            .filter(|data| data.has_data && telemetry.status != SignalStatus::NoData)
+            .map_or_else(Levels::default, |data| data.levels);
+        let waveform = self
+            .snapshot
+            .as_ref()
+            .filter(|data| data.has_data && telemetry.status != SignalStatus::NoData)
+            .map_or(&[][..], |data| data.waveform.as_slice());
+        let frame = vfd::VfdFrame {
+            bands: &self.spectrum,
+            peaks: &self.peaks,
+            waveform,
+            levels,
+            bal: &self.vfd_ballistics,
+            tel: telemetry,
+        };
+        vfd::render_vfd_postcard_png(&frame, theme, width, height, path)
     }
 
     pub(super) fn render_active_plot(
@@ -956,6 +995,51 @@ impl VisualState {
                     self.reduced_motion,
                     self.ascii,
                     self.safe_glyphs,
+                );
+            }
+            Visual::Keyboard => {
+                let latest: Vec<(u8, u8)> = self
+                    .note_dots
+                    .back()
+                    .map(|row| row.iter().map(|&(p, ch, _)| (p, ch)).collect())
+                    .unwrap_or_default();
+                extras::render_keyboard(frame.buffer_mut(), plot, &latest, self.ascii);
+            }
+            Visual::Chromagram => {
+                let chroma =
+                    crate::analysis::chroma::chroma_from_bands_db(&self.spectrum, data.sample_rate);
+                if !self.frozen {
+                    self.key_tracker.push(&chroma);
+                }
+                let key_est = self.key_tracker.estimate();
+                extras::render_chromagram(
+                    frame.buffer_mut(),
+                    plot,
+                    &self.spectrum,
+                    data.sample_rate,
+                    key_est.as_deref(),
+                    self.ascii,
+                );
+            }
+            Visual::AnalogVu => {
+                extras::render_analog_vu(
+                    frame.buffer_mut(),
+                    plot,
+                    data.levels,
+                    self.levels_session_peak,
+                    self.ascii,
+                );
+            }
+            Visual::Demoscene => {
+                let phase = now.saturating_duration_since(self.demoscene_origin).as_secs_f32();
+                extras::render_demoscene(
+                    frame.buffer_mut(),
+                    plot,
+                    &self.spectrum,
+                    data.levels,
+                    phase,
+                    self.reduced_motion,
+                    self.ascii,
                 );
             }
             Visual::Dash => render_dash(

@@ -257,6 +257,7 @@ impl App {
                         engine: self.midi_engine,
                         bank,
                         opl_bank: self.opl_bank,
+                        custom_opl_bank: self.custom_opl_bank.clone(),
                         midi_out_port: self.midi_out_port.clone(),
                     }
                 } else {
@@ -736,6 +737,7 @@ impl App {
                         engine: self.midi_engine,
                         bank: Some(bank.clone()),
                         opl_bank: self.opl_bank,
+                        custom_opl_bank: self.custom_opl_bank.clone(),
                         midi_out_port: self.midi_out_port.clone(),
                     },
                     None,
@@ -817,6 +819,7 @@ impl App {
                 engine: self.midi_engine,
                 bank: self.pending_bank.as_ref().or(self.bank.as_ref()).cloned(),
                 opl_bank: self.opl_bank,
+                custom_opl_bank: self.custom_opl_bank.clone(),
                 midi_out_port: self.midi_out_port.clone(),
             },
             _ => return false,
@@ -905,6 +908,70 @@ impl App {
     }
 
     pub fn toggle_engine_ab(&mut self) {
+        // When a MIDI track is active, A/B cycles SoundFont Bank A -> SoundFont Bank B (if set) -> OPL3.
+        if let Some(controller) = &mut self.controller
+            && let Some(Track::Midi { path, .. }) = controller.current().track.clone()
+        {
+            let snapshot = controller.current();
+            let play = matches!(snapshot.state, State::Playing);
+            let pos = snapshot.seconds;
+            let (next_engine, next_bank, label) = match self.midi_engine {
+                crate::audio::MidiEngineChoice::YmfMidi => {
+                    if let Some(bank) = self.bank.clone() {
+                        (
+                            crate::audio::MidiEngineChoice::SoundFont,
+                            Some(bank),
+                            "SoundFont [A]".to_owned(),
+                        )
+                    } else {
+                        self.message = "MIDI A/B: select a SoundFont (b) to compare against OPL3".to_owned();
+                        return;
+                    }
+                }
+                _ => {
+                    let cur_bank = match &snapshot.track {
+                        Some(Track::Midi { bank, .. }) => bank.clone(),
+                        _ => None,
+                    };
+                    if let Some(alt_bank) = self.extra_banks.first().cloned()
+                        && cur_bank.as_ref() != Some(&alt_bank)
+                    {
+                        (
+                            crate::audio::MidiEngineChoice::SoundFont,
+                            Some(alt_bank),
+                            "SoundFont [B]".to_owned(),
+                        )
+                    } else {
+                        (
+                            crate::audio::MidiEngineChoice::YmfMidi,
+                            self.bank.clone(),
+                            "OPL3 FM [OPL]".to_owned(),
+                        )
+                    }
+                }
+            };
+            self.midi_engine = next_engine;
+            let next_track = Track::Midi {
+                path,
+                engine: next_engine,
+                bank: next_bank,
+                opl_bank: self.opl_bank,
+                custom_opl_bank: self.custom_opl_bank.clone(),
+                midi_out_port: self.midi_out_port.clone(),
+            };
+            self.manual_load = true;
+            match controller.hot_swap_engine(next_track, None, pos, play) {
+                Ok(generation) => {
+                    self.generation = Some(generation);
+                    if let Some(dsp) = &self.dsp {
+                        dsp.set_generation(generation.0);
+                    }
+                    self.message = format!("MIDI Synth A/B: {label}");
+                }
+                Err(err) => self.message = format!("! ERROR MIDI A/B: {err}"),
+            }
+            return;
+        }
         let engines = crate::audio::registry::available_tracker_engines();
         if engines.len() < 2 {
             self.message = "A/B comparison requires at least 2 tracker engines".to_owned();
@@ -946,6 +1013,26 @@ impl App {
             let tag = if self.engine_ab.active_b { "B" } else { "A" };
             self.message = format!("Engine A/B [{tag}]: {}", self.tracker_engine.label());
         }
+    }
+
+    /// Sends a live MIDI Program Change on `channel` (0..16) to re-voice it on the fly.
+    pub fn revoice_midi_channel(&mut self, channel: u8, delta: i8) {
+        let ch = usize::from(channel.min(15));
+        let next = (i16::from(self.midi_channel_programs[ch]) + i16::from(delta)).rem_euclid(128)
+            as u8;
+        self.midi_channel_programs[ch] = next;
+        if let Some(controller) = &self.controller {
+            controller.send_live_midi(
+                modtrak_audio_core::midi::MidiMessageData {
+                    channel: ch as u8,
+                    command: 0xC0,
+                    data1: next,
+                    data2: 0,
+                },
+                0,
+            );
+        }
+        self.message = format!("MIDI Ch {} Program -> {:03}", ch + 1, next + 1);
     }
 
     pub fn cycle_engine_ab_slot_b(&mut self) {

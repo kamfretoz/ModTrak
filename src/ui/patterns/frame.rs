@@ -44,6 +44,8 @@ pub(in crate::ui) struct TimelinePanelView<'a> {
     pub unavailable_status: Option<&'a str>,
     pub muted_mask: u64,
     pub solo_mask: u64,
+    pub channel_mix: &'a [modtrak_audio_core::tracker::ChannelMixOverride],
+    pub mute_presets: &'a [Option<u64>; 4],
     pub channel_scopes: &'a [[f32; CHANNEL_SCOPE_SAMPLES]],
     pub channel_telemetry: &'a [crate::audio::tracker::ChannelTelemetry],
     pub assets: Option<&'a modtrak_audio_core::assets::ModuleAssets>,
@@ -236,6 +238,24 @@ pub(in crate::ui) fn render<'a>(
             render_unavailable(frame, inner, view.ascii_mode, status);
         }
     } else if matches!(source, TimelineSource::Tracker(_))
+        && state.subview == TrackerSubView::Mixer
+    {
+        state.last_order_hits.clear();
+        state.last_channel_hits.clear();
+        super::mixer::render(
+            frame,
+            inner,
+            state,
+            &super::mixer::MixerView {
+                ascii: view.ascii_mode,
+                total_channels: meta.map_or(0, |m| m.channels),
+                channel_mix: view.channel_mix,
+                solo_mask: view.solo_mask,
+                mute_presets: view.mute_presets,
+                extras: &extras,
+            },
+        );
+    } else if matches!(source, TimelineSource::Tracker(_))
         && state.subview == TrackerSubView::Channels
     {
         state.last_order_hits.clear();
@@ -272,6 +292,7 @@ pub(in crate::ui) fn render<'a>(
             state,
             view.assets,
             view.muted_instruments,
+            view.channel_telemetry,
             view.ascii_mode,
             view.gfx.as_deref_mut(),
         );
@@ -356,6 +377,7 @@ fn build_chrome(
             let tall_header = inner.height >= 20 && inner.width >= 70;
             let tabs = [
                 (TrackerSubView::Pattern, "Pat"),
+                (TrackerSubView::Mixer, "Mix"),
                 (TrackerSubView::Channels, "Ch"),
                 (TrackerSubView::Pitch, "Pitch"),
                 (TrackerSubView::Samples, "Smp"),
@@ -498,6 +520,13 @@ fn build_chrome(
                     if total_ch > 8 {
                         hints.push(("Alt+F", if state.channel_fold { "unfold" } else { "fold" }));
                     }
+                }
+                TrackerSubView::Mixer => {
+                    hints.push(("←/→", "ch"));
+                    hints.push(("↑/↓", "vol"));
+                    hints.push(("[/]", "pan"));
+                    hints.push(("M/S", "mute"));
+                    hints.push(("1-4", "preset"));
                 }
                 TrackerSubView::Channels | TrackerSubView::Pitch => {}
                 TrackerSubView::Samples => {

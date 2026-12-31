@@ -3,6 +3,7 @@ mod chip_view;
 pub(super) mod frame;
 pub(super) mod inspector;
 mod midi_matrix;
+pub(super) mod mixer;
 #[path = "midi.rs"]
 mod midi_view;
 #[path = "midi_notes.rs"]
@@ -166,6 +167,7 @@ impl Default for TimelineStyle {
 pub enum TrackerSubView {
     #[default]
     Pattern,
+    Mixer,
     Channels,
     Pitch,
     Samples,
@@ -176,7 +178,8 @@ pub enum TrackerSubView {
 impl TrackerSubView {
     pub fn next(self) -> Self {
         match self {
-            Self::Pattern => Self::Channels,
+            Self::Pattern => Self::Mixer,
+            Self::Mixer => Self::Channels,
             Self::Channels => Self::Pitch,
             Self::Pitch => Self::Samples,
             Self::Samples => Self::Instruments,
@@ -188,7 +191,8 @@ impl TrackerSubView {
     pub fn prev(self) -> Self {
         match self {
             Self::Pattern => Self::Message,
-            Self::Channels => Self::Pattern,
+            Self::Mixer => Self::Pattern,
+            Self::Channels => Self::Mixer,
             Self::Pitch => Self::Channels,
             Self::Samples => Self::Pitch,
             Self::Instruments => Self::Samples,
@@ -199,6 +203,7 @@ impl TrackerSubView {
     pub fn label(self) -> &'static str {
         match self {
             Self::Pattern => "Pattern",
+            Self::Mixer => "Mixer",
             Self::Channels => "Channels",
             Self::Pitch => "Pitch",
             Self::Samples => "Samples",
@@ -241,6 +246,13 @@ pub struct TimelineState {
     pub pitch_manual: bool,
     pub channel: Option<u8>,
     pub order: usize,
+    pub raw_pattern: Option<usize>,
+    pub queued_order: Option<usize>,
+    pub search_active: bool,
+    pub search_query: String,
+    pub search_cursor: usize,
+    pub search_matches: Vec<(usize, usize, usize)>,
+    pub search_index: usize,
     pub row: usize,
     pub first_channel: usize,
     pub selected_channel: usize,
@@ -324,6 +336,13 @@ impl Default for TimelineState {
             pitch_manual: false,
             channel: None,
             order: 0,
+            raw_pattern: None,
+            queued_order: None,
+            search_active: false,
+            search_query: String::new(),
+            search_cursor: 0,
+            search_matches: Vec::new(),
+            search_index: 0,
             row: 0,
             first_channel: 0,
             selected_channel: 0,
@@ -571,6 +590,7 @@ impl TimelineState {
         };
         TrackerRequest {
             order,
+            raw_pattern: self.raw_pattern,
             order_start,
             order_len: order_count.saturating_sub(order_start).min(order_slots),
             first_row,

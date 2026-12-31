@@ -40,12 +40,14 @@ const PIANO_KEYS: [(u8, &str, bool); 12] = [
     (71, "M:B4", false),
 ];
 
+#[allow(clippy::too_many_arguments)]
 pub(in crate::ui) fn render_inspector(
     frame: &mut Frame<'_>,
     area: Rect,
     state: &mut TimelineState,
     assets: Option<&ModuleAssets>,
     muted_instruments: &[bool],
+    channel_telemetry: &[crate::audio::tracker::ChannelTelemetry],
     ascii: bool,
     gfx: Option<&mut PixelTarget<'_>>,
 ) {
@@ -53,7 +55,7 @@ pub(in crate::ui) fn render_inspector(
         return;
     }
     let Some(assets) = assets else {
-        let msg = "Asset inspector unavailable (requires LibXmp-supported module)";
+        let msg = "Asset inspector unavailable for this format";
         frame.render_widget(
             Paragraph::new(clip_ellipsis(msg, usize::from(area.width), ascii))
                 .style(Style::default().fg(ink_flag(ascii, MUTED))),
@@ -64,22 +66,36 @@ pub(in crate::ui) fn render_inspector(
 
     match state.subview {
         TrackerSubView::Samples => {
-            render_samples(frame, area, state, assets, muted_instruments, ascii, gfx);
+            render_samples(
+                frame,
+                area,
+                state,
+                assets,
+                muted_instruments,
+                channel_telemetry,
+                ascii,
+                gfx,
+            );
         }
         TrackerSubView::Instruments => {
             render_instruments(frame, area, state, assets, muted_instruments, ascii, gfx);
         }
         TrackerSubView::Message => render_message(frame, area, state, assets, ascii),
-        TrackerSubView::Pattern | TrackerSubView::Channels | TrackerSubView::Pitch => {}
+        TrackerSubView::Pattern
+        | TrackerSubView::Mixer
+        | TrackerSubView::Channels
+        | TrackerSubView::Pitch => {}
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_samples(
     frame: &mut Frame<'_>,
     area: Rect,
     state: &mut TimelineState,
     assets: &ModuleAssets,
     muted_samples: &[bool],
+    channel_telemetry: &[crate::audio::tracker::ChannelTelemetry],
     ascii: bool,
     gfx: Option<&mut PixelTarget<'_>>,
 ) {
@@ -106,8 +122,52 @@ fn render_samples(
                 Constraint::Length(1),
             ])
             .split(detail);
+        let active_voice = channel_telemetry.iter().enumerate().find(|(_, t)| {
+            t.active
+                && (t.sample == Some((sample.index + 1) as u16)
+                    || t.instrument == Some((sample.index + 1) as u16))
+        });
+        let total_nna: u32 = channel_telemetry.iter().map(|t| u32::from(t.nna_voices)).sum();
         render_sample_header(frame, rows[0], sample, ascii);
         render_sample_waveform(frame, rows[1], sample, ascii, gfx);
+        // Overlay live playhead cursor & NNA voice indicator when this sample is currently active
+        if let Some((ch_idx, tel)) = active_voice {
+            if rows[1].width >= 4 && rows[1].height >= 1 {
+                let phase_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis());
+                let frac = ((phase_ms % 600) as f32) / 600.0;
+                let col = ((frac * (rows[1].width.saturating_sub(1)) as f32).round() as u16)
+                    .min(rows[1].width.saturating_sub(1));
+                let x = rows[1].x + col;
+                let buf = frame.buffer_mut();
+                let cursor_sym = if ascii { "|" } else { "┃" };
+                for y in rows[1].y..rows[1].bottom() {
+                    if let Some(cell) = buf.cell_mut((x, y)) {
+                        cell.set_symbol(cursor_sym)
+                            .set_fg(ink_flag(ascii, crate::ui::FOCUS));
+                    }
+                }
+            }
+            let badge = if total_nna > 0 {
+                format!(" ▶ LIVE Ch {:02} (NNA +{total_nna}) ", ch_idx + 1)
+            } else {
+                format!(" ▶ LIVE Ch {:02} (Vol {}) ", ch_idx + 1, tel.volume)
+            };
+            let bw = (badge.chars().count() as u16).min(rows[0].width);
+            if bw > 0 {
+                let bx = rows[0].right().saturating_sub(bw);
+                frame.buffer_mut().set_stringn(
+                    bx,
+                    rows[0].y,
+                    &badge,
+                    usize::from(bw),
+                    Style::default()
+                        .fg(ink_flag(ascii, PLAYING))
+                        .add_modifier(Modifier::BOLD),
+                );
+            }
+        }
         render_piano_footer(frame, rows[2], state.last_audition_note, ascii);
     }
 }

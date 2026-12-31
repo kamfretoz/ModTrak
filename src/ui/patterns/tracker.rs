@@ -644,6 +644,21 @@ fn render_orders_strip(
                 parts.push(format!("Filter {}", dsp.amiga_filter.label()));
             }
         }
+        if let Some(q) = state.queued_order {
+            parts.push(format!("Q:{q:02}"));
+        }
+        let nna_total: u32 = ctx
+            .extras
+            .map_or(0, |e| e.channel_telemetry.iter().map(|t| u32::from(t.nna_voices)).sum());
+        if nna_total > 0 {
+            parts.push(format!("NNA +{nna_total}"));
+        }
+        if state.search_active || !state.search_query.is_empty() {
+            let total = state.search_matches.len();
+            let cur = if total > 0 { state.search_index + 1 } else { 0 };
+            let cursor_ch = if state.search_active { "_" } else { "" };
+            parts.push(format!("/{}{cursor_ch} ({cur}/{total})", state.search_query));
+        }
         (!parts.is_empty()).then(|| parts.join(sep))
     } else {
         None
@@ -653,7 +668,16 @@ fn render_orders_strip(
         .as_deref()
         .map_or(0u16, |s| u16::try_from(display_width(s) + 3).unwrap_or(0));
 
-    let prefix = if area.width >= 96 {
+    let prefix = if let Some(raw_pat) = state.raw_pattern {
+        let pat_count = ctx.extras.map_or(0, |e| e.pattern_count);
+        let used_in_orders = view.orders.iter().any(|o| o.pattern == Some(raw_pat));
+        let unused_tag = if used_in_orders { "" } else { " (unused)" };
+        if pat_count > 0 {
+            format!("RAW PAT {raw_pat:02}/{pat_count:02}{unused_tag}  ")
+        } else {
+            format!("RAW PAT {raw_pat:02}{unused_tag}  ")
+        }
+    } else if area.width >= 96 {
         let pat_str = pattern.map_or_else(|| "--".to_owned(), |id| format!("{id:02}"));
         let pat_name = pattern
             .and_then(|id| ctx.extras?.pattern_names.get(id))
@@ -3082,6 +3106,7 @@ mod tests {
             generation: 1,
             request: TrackerRequest {
                 order,
+                raw_pattern: None,
                 order_start: 0,
                 order_len: order_count,
                 first_row: 0,

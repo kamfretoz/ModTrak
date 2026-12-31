@@ -27,10 +27,266 @@ pub(super) fn handle(app: &mut App, key: KeyEvent) -> bool {
                 | crate::ui::timeline::TrackerSubView::Message
         );
 
+    if !midi && !chip && app.timeline.state.subview == crate::ui::timeline::TrackerSubView::Mixer {
+        if key.kind != KeyEventKind::Press {
+            return true;
+        }
+        let total = app
+            .controller
+            .as_ref()
+            .and_then(|c| c.current().metadata)
+            .map_or(64, |m| m.channels)
+            .clamp(1, 64);
+        let ch = app.timeline.state.selected_channel.min(total - 1);
+        match key.code {
+            KeyCode::Left | KeyCode::Char('h') if no_mods => {
+                app.timeline.state.selected_channel = ch.saturating_sub(1);
+                return true;
+            }
+            KeyCode::Right | KeyCode::Char('l') if no_mods => {
+                app.timeline.state.selected_channel = (ch + 1).min(total - 1);
+                return true;
+            }
+            KeyCode::Up | KeyCode::Char('k') if no_mods => {
+                let v = (app.live_mix.channels[ch].volume + 0.05).clamp(0.0, 1.0);
+                app.live_mix.channels[ch].volume = v;
+                app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
+                app.sync_live_mix();
+                app.message = format!("Ch {:02} Volume: {:.0}%", ch + 1, v * 100.0);
+                return true;
+            }
+            KeyCode::Down | KeyCode::Char('j') if no_mods => {
+                let v = (app.live_mix.channels[ch].volume - 0.05).clamp(0.0, 1.0);
+                app.live_mix.channels[ch].volume = v;
+                app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
+                app.sync_live_mix();
+                app.message = format!("Ch {:02} Volume: {:.0}%", ch + 1, v * 100.0);
+                return true;
+            }
+            KeyCode::Char('[') if no_mods => {
+                let p = (app.live_mix.channels[ch].pan.unwrap_or(0.0) - 0.1).clamp(-1.0, 1.0);
+                app.live_mix.channels[ch].pan = Some(p);
+                app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
+                app.sync_live_mix();
+                app.message = format!("Ch {:02} Pan: {:+.0}%", ch + 1, p * 100.0);
+                return true;
+            }
+            KeyCode::Char(']') if no_mods => {
+                let p = (app.live_mix.channels[ch].pan.unwrap_or(0.0) + 0.1).clamp(-1.0, 1.0);
+                app.live_mix.channels[ch].pan = Some(p);
+                app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
+                app.sync_live_mix();
+                app.message = format!("Ch {:02} Pan: {:+.0}%", ch + 1, p * 100.0);
+                return true;
+            }
+            KeyCode::Char('0') if no_mods => {
+                app.live_mix.channels[ch].volume = 1.0;
+                app.live_mix.channels[ch].pan = None;
+                app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
+                app.sync_live_mix();
+                app.message = format!("Ch {:02} reset to default vol/pan", ch + 1);
+                return true;
+            }
+            KeyCode::Char(c @ '1'..='4') if no_mods => {
+                app.recall_mute_preset(usize::from(c as u8 - b'1'));
+                return true;
+            }
+            KeyCode::Char('!') if no_mods => {
+                app.save_mute_preset(0);
+                return true;
+            }
+            KeyCode::Char('@') if no_mods => {
+                app.save_mute_preset(1);
+                return true;
+            }
+            KeyCode::Char('#') if no_mods => {
+                app.save_mute_preset(2);
+                return true;
+            }
+            KeyCode::Char('$') if no_mods => {
+                app.save_mute_preset(3);
+                return true;
+            }
+            _ => {}
+        }
+    }
+
+    if !midi && !chip && !in_inspector && app.timeline.state.search_active {
+        if key.kind != KeyEventKind::Press {
+            return true;
+        }
+        match key.code {
+            KeyCode::Esc => {
+                app.timeline.state.search_active = false;
+                app.timeline.state.search_query.clear();
+                app.timeline.state.search_cursor = 0;
+                app.timeline.state.search_matches.clear();
+                app.timeline.state.search_index = 0;
+            }
+            KeyCode::Enter => {
+                app.timeline.state.search_active = false;
+                recompute_pattern_search(app);
+                jump_pattern_search_match(app, 0);
+            }
+            _ => {
+                let mut q = std::mem::take(&mut app.timeline.state.search_query);
+                let mut cur = app.timeline.state.search_cursor.min(q.len());
+                let changed = super::text_edit::edit_text_key_with_cursor(
+                    &mut q,
+                    &mut cur,
+                    key,
+                    64,
+                    Some(32),
+                );
+                app.timeline.state.search_query = q;
+                app.timeline.state.search_cursor = cur;
+                if changed {
+                    recompute_pattern_search(app);
+                }
+            }
+        }
+        return true;
+    }
+
     if key.kind == KeyEventKind::Press {
         match key.code {
             KeyCode::Esc => {
+                if app.timeline.state.raw_pattern.is_some() {
+                    app.timeline.state.raw_pattern = None;
+                    app.message = "Returned to Order list view".to_owned();
+                    return true;
+                }
                 app.close_timeline();
+                return true;
+            }
+            KeyCode::Enter if !midi && !chip && !in_inspector && ctrl => {
+                let order = app.timeline.state.order;
+                let row = app.timeline.state.row;
+                if let Some(controller) = &mut app.controller {
+                    controller.step_single_row(order, row);
+                    app.timeline.state.follow = false;
+                    let max_row = app
+                        .timeline
+                        .viewport
+                        .as_ref()
+                        .and_then(|v| v.row_count)
+                        .unwrap_or(64)
+                        .saturating_sub(1);
+                    app.timeline.state.row = (row + 1).min(max_row);
+                    app.message = format!("Stepped Order {order:02} Row {row:03}");
+                }
+                return true;
+            }
+            KeyCode::Char('8') if !midi && !chip && !in_inspector && no_mods => {
+                let order = app.timeline.state.order;
+                let row = app.timeline.state.row;
+                if let Some(controller) = &mut app.controller {
+                    controller.step_single_row(order, row);
+                    app.timeline.state.follow = false;
+                    let max_row = app
+                        .timeline
+                        .viewport
+                        .as_ref()
+                        .and_then(|v| v.row_count)
+                        .unwrap_or(64)
+                        .saturating_sub(1);
+                    app.timeline.state.row = (row + 1).min(max_row);
+                    app.message = format!("Stepped Order {order:02} Row {row:03}");
+                }
+                return true;
+            }
+            KeyCode::Char('Q') if !midi && !chip && !in_inspector && no_mods => {
+                let order = app.timeline.state.order;
+                let next_q = if app.timeline.state.queued_order == Some(order) {
+                    None
+                } else {
+                    Some(order)
+                };
+                app.timeline.state.queued_order = next_q;
+                if let Some(controller) = &app.controller {
+                    controller.queue_order(next_q);
+                }
+                app.message = match next_q {
+                    Some(o) => format!("Queued Order {o:02} after current pattern"),
+                    None => "Cleared queued order".to_owned(),
+                };
+                return true;
+            }
+            KeyCode::Char('P') if !midi && !chip && !in_inspector && no_mods => {
+                if app.timeline.state.raw_pattern.is_some() {
+                    app.timeline.state.raw_pattern = None;
+                    app.message = "Order list mode".to_owned();
+                } else {
+                    let cur_pat = app
+                        .timeline
+                        .viewport
+                        .as_ref()
+                        .and_then(|v| {
+                            v.orders
+                                .iter()
+                                .find(|o| o.index == app.timeline.state.order)
+                                .and_then(|o| o.pattern)
+                        })
+                        .unwrap_or(0);
+                    app.timeline.state.follow = false;
+                    app.timeline.state.raw_pattern = Some(cur_pat);
+                    app.message = format!("Raw Pattern Browser (Pat {cur_pat:02}; [/] to step, P/Esc to exit)");
+                }
+                return true;
+            }
+            KeyCode::Char('[') if !midi && !chip && !in_inspector && no_mods && app.timeline.state.raw_pattern.is_some() => {
+                if let Some(pat) = app.timeline.state.raw_pattern {
+                    let next = pat.saturating_sub(1);
+                    app.timeline.state.raw_pattern = Some(next);
+                    app.timeline.state.row = 0;
+                    app.message = format!("Raw Pattern {next:02}");
+                }
+                return true;
+            }
+            KeyCode::Char(']') if !midi && !chip && !in_inspector && no_mods && app.timeline.state.raw_pattern.is_some() => {
+                if let Some(pat) = app.timeline.state.raw_pattern {
+                    let max_pat = app
+                        .controller
+                        .as_ref()
+                        .and_then(|c| c.current().metadata)
+                        .map_or(pat + 1, |m| m.patterns)
+                        .saturating_sub(1);
+                    let next = (pat + 1).min(max_pat);
+                    app.timeline.state.raw_pattern = Some(next);
+                    app.timeline.state.row = 0;
+                    app.message = format!("Raw Pattern {next:02}");
+                }
+                return true;
+            }
+            KeyCode::Char('/') if !midi && !chip && !in_inspector && no_mods => {
+                app.timeline.state.search_active = true;
+                app.timeline.state.search_cursor = app.timeline.state.search_query.len();
+                return true;
+            }
+            KeyCode::Char('n')
+                if !midi && !chip && !in_inspector && no_mods && !app.timeline.state.search_query.is_empty() =>
+            {
+                recompute_pattern_search(app);
+                let total = app.timeline.state.search_matches.len();
+                if total > 0 {
+                    let next = (app.timeline.state.search_index + 1) % total;
+                    jump_pattern_search_match(app, next);
+                }
+                return true;
+            }
+            KeyCode::Char('N')
+                if !midi && !chip && !in_inspector && no_mods && !app.timeline.state.search_query.is_empty() =>
+            {
+                recompute_pattern_search(app);
+                let total = app.timeline.state.search_matches.len();
+                if total > 0 {
+                    let prev = if app.timeline.state.search_index == 0 {
+                        total - 1
+                    } else {
+                        app.timeline.state.search_index - 1
+                    };
+                    jump_pattern_search_match(app, prev);
+                }
                 return true;
             }
             KeyCode::Enter if !midi && !chip && !in_inspector && no_mods => {
@@ -218,6 +474,24 @@ pub(super) fn handle(app: &mut App, key: KeyEvent) -> bool {
                 app.timeline.state.clear_channel();
                 return true;
             }
+            KeyCode::Char('[') if midi && no_mods => {
+                let ch = app
+                    .timeline
+                    .state
+                    .channel
+                    .unwrap_or(app.timeline.state.selected_channel.min(15) as u8);
+                app.revoice_midi_channel(ch, -1);
+                return true;
+            }
+            KeyCode::Char(']') if midi && no_mods => {
+                let ch = app
+                    .timeline
+                    .state
+                    .channel
+                    .unwrap_or(app.timeline.state.selected_channel.min(15) as u8);
+                app.revoice_midi_channel(ch, 1);
+                return true;
+            }
             KeyCode::F(6) if midi => {
                 app.timeline.state.toggle_notes_table();
                 return true;
@@ -265,6 +539,7 @@ pub(super) fn handle(app: &mut App, key: KeyEvent) -> bool {
         ) && no_mods
         {
             match key.code {
+                // Lower octave (C4..B4)
                 KeyCode::Char('z') => Some(60),
                 KeyCode::Char('s') => Some(61),
                 KeyCode::Char('x') => Some(62),
@@ -277,6 +552,19 @@ pub(super) fn handle(app: &mut App, key: KeyEvent) -> bool {
                 KeyCode::Char('n') => Some(69),
                 KeyCode::Char('j') if !vim => Some(70),
                 KeyCode::Char('m') => Some(71),
+                // Upper octave (C5..B5)
+                KeyCode::Char('q') => Some(72),
+                KeyCode::Char('2') => Some(73),
+                KeyCode::Char('w') => Some(74),
+                KeyCode::Char('3') => Some(75),
+                KeyCode::Char('e') => Some(76),
+                KeyCode::Char('r') => Some(77),
+                KeyCode::Char('5') => Some(78),
+                KeyCode::Char('t') => Some(79),
+                KeyCode::Char('6') => Some(80),
+                KeyCode::Char('y') => Some(81),
+                KeyCode::Char('7') => Some(82),
+                KeyCode::Char('u') => Some(83),
                 _ => None,
             }
         } else {
@@ -301,7 +589,10 @@ pub(super) fn handle(app: &mut App, key: KeyEvent) -> bool {
                         app.timeline.state.message_scroll =
                             app.timeline.state.message_scroll.saturating_sub(1)
                     }
-                    TrackerSubView::Pattern | TrackerSubView::Channels | TrackerSubView::Pitch => {}
+                    TrackerSubView::Pattern
+                    | TrackerSubView::Mixer
+                    | TrackerSubView::Channels
+                    | TrackerSubView::Pitch => {}
                 }
                 return true;
             }
@@ -319,7 +610,10 @@ pub(super) fn handle(app: &mut App, key: KeyEvent) -> bool {
                         app.timeline.state.message_scroll =
                             app.timeline.state.message_scroll.saturating_add(1)
                     }
-                    TrackerSubView::Pattern | TrackerSubView::Channels | TrackerSubView::Pitch => {}
+                    TrackerSubView::Pattern
+                    | TrackerSubView::Mixer
+                    | TrackerSubView::Channels
+                    | TrackerSubView::Pitch => {}
                 }
                 return true;
             }
@@ -337,7 +631,10 @@ pub(super) fn handle(app: &mut App, key: KeyEvent) -> bool {
                         app.timeline.state.message_scroll =
                             app.timeline.state.message_scroll.saturating_sub(1)
                     }
-                    TrackerSubView::Pattern | TrackerSubView::Channels | TrackerSubView::Pitch => {}
+                    TrackerSubView::Pattern
+                    | TrackerSubView::Mixer
+                    | TrackerSubView::Channels
+                    | TrackerSubView::Pitch => {}
                 }
                 return true;
             }
@@ -355,7 +652,10 @@ pub(super) fn handle(app: &mut App, key: KeyEvent) -> bool {
                         app.timeline.state.message_scroll =
                             app.timeline.state.message_scroll.saturating_add(1)
                     }
-                    TrackerSubView::Pattern | TrackerSubView::Channels | TrackerSubView::Pitch => {}
+                    TrackerSubView::Pattern
+                    | TrackerSubView::Mixer
+                    | TrackerSubView::Channels
+                    | TrackerSubView::Pitch => {}
                 }
                 return true;
             }
@@ -373,7 +673,10 @@ pub(super) fn handle(app: &mut App, key: KeyEvent) -> bool {
                         app.timeline.state.message_scroll =
                             app.timeline.state.message_scroll.saturating_sub(10)
                     }
-                    TrackerSubView::Pattern | TrackerSubView::Channels | TrackerSubView::Pitch => {}
+                    TrackerSubView::Pattern
+                    | TrackerSubView::Mixer
+                    | TrackerSubView::Channels
+                    | TrackerSubView::Pitch => {}
                 }
                 return true;
             }
@@ -391,7 +694,10 @@ pub(super) fn handle(app: &mut App, key: KeyEvent) -> bool {
                         app.timeline.state.message_scroll =
                             app.timeline.state.message_scroll.saturating_add(10)
                     }
-                    TrackerSubView::Pattern | TrackerSubView::Channels | TrackerSubView::Pitch => {}
+                    TrackerSubView::Pattern
+                    | TrackerSubView::Mixer
+                    | TrackerSubView::Channels
+                    | TrackerSubView::Pitch => {}
                 }
                 return true;
             }
@@ -503,4 +809,56 @@ pub(super) fn handle(app: &mut App, key: KeyEvent) -> bool {
         _ => return false,
     }
     true
+}
+
+fn recompute_pattern_search(app: &mut App) {
+    app.timeline.state.search_matches.clear();
+    app.timeline.state.search_index = 0;
+    let needle = app.timeline.state.search_query.trim().to_ascii_lowercase();
+    if needle.is_empty() {
+        return;
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut scan_viewport = |vp: &crate::audio::tracker::TrackerViewport,
+                             out: &mut Vec<(usize, usize, usize)>| {
+        for r in &vp.rows {
+            for (ci, cell) in r.cells.iter().enumerate() {
+                let ch = vp.request.first_channel.saturating_add(ci);
+                if cell.to_ascii_lowercase().contains(&needle) && seen.insert((r.order, r.row, ch))
+                {
+                    out.push((r.order, r.row, ch));
+                }
+            }
+        }
+    };
+    let mut matches = Vec::new();
+    if let Some(vp) = &app.timeline.viewport {
+        scan_viewport(vp, &mut matches);
+    }
+    for vp in &app.timeline.viewport_cache {
+        scan_viewport(vp, &mut matches);
+    }
+    matches.sort_unstable();
+    app.timeline.state.search_matches = matches;
+}
+
+fn jump_pattern_search_match(app: &mut App, idx: usize) {
+    if let Some(&(order, row, ch)) = app.timeline.state.search_matches.get(idx) {
+        app.timeline.state.search_index = idx;
+        app.timeline.state.follow = false;
+        app.timeline.state.order = order;
+        app.timeline.state.row = row;
+        app.timeline.state.selected_channel = ch;
+        let total = app.timeline.state.search_matches.len();
+        app.message = format!(
+            "Match {}/{total}: Order {order:02} Row {row:03} Ch {}",
+            idx + 1,
+            ch + 1
+        );
+    } else if !app.timeline.state.search_query.trim().is_empty() {
+        app.message = format!(
+            "No pattern matches for \"{}\"",
+            app.timeline.state.search_query.trim()
+        );
+    }
 }

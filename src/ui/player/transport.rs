@@ -1110,15 +1110,79 @@ fn render_progress_row(
             }
         } else if let Some(r) = ratio {
             let pos = ((r * (bar_w - 1) as f64).round() as usize).min(bar_w - 1);
-            spans.push(Span::styled(
-                "━".repeat(pos),
-                Style::default().fg(ink(app, PLAYING)),
-            ));
-            spans.push(Span::styled("●", Style::default().fg(ink(app, TEXT))));
-            spans.push(Span::styled(
-                "─".repeat(bar_w - 1 - pos),
-                Style::default().fg(ink(app, DIVIDER)),
-            ));
+            let dur_secs = total.map_or(0.0, |d| d.as_secs_f64());
+            let loop_a_col = app.ab_loop.0.filter(|_| dur_secs > 0.0).map(|s| {
+                (((s / dur_secs).clamp(0.0, 1.0) * (bar_w - 1) as f64).round() as usize)
+                    .min(bar_w - 1)
+            });
+            let loop_b_col = app.ab_loop.1.filter(|_| dur_secs > 0.0).map(|s| {
+                (((s / dur_secs).clamp(0.0, 1.0) * (bar_w - 1) as f64).round() as usize)
+                    .min(bar_w - 1)
+            });
+            let mut bm_cols = Vec::new();
+            if dur_secs > 0.0 {
+                for bm in &app.track_bookmarks {
+                    if let Some(secs) = bm.seconds.filter(|s| s.is_finite() && *s >= 0.0) {
+                        let col = (((secs / dur_secs).clamp(0.0, 1.0) * (bar_w - 1) as f64).round()
+                            as usize)
+                            .min(bar_w - 1);
+                        bm_cols.push(col);
+                    }
+                }
+            }
+            const WAVE_GLYPHS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+            for col in 0..bar_w {
+                if col == pos {
+                    spans.push(Span::styled("●", Style::default().fg(ink(app, TEXT))));
+                } else if loop_a_col == Some(col) {
+                    spans.push(Span::styled(
+                        "A",
+                        Style::default()
+                            .fg(ink(app, WARNING))
+                            .add_modifier(Modifier::BOLD),
+                    ));
+                } else if loop_b_col == Some(col) {
+                    spans.push(Span::styled(
+                        "B",
+                        Style::default()
+                            .fg(ink(app, WARNING))
+                            .add_modifier(Modifier::BOLD),
+                    ));
+                } else if bm_cols.contains(&col) {
+                    spans.push(Span::styled("◆", Style::default().fg(ink(app, INFO))));
+                } else {
+                    let bucket = (col * 128) / bar_w.max(1);
+                    let env = app.scrubber_envelope[bucket.min(127)];
+                    let in_loop = match (loop_a_col, loop_b_col) {
+                        (Some(a), Some(b)) => col >= a.min(b) && col <= a.max(b),
+                        _ => false,
+                    };
+                    if env > 0 {
+                        let idx = ((usize::from(env) * 7) / 255).min(7);
+                        let color = if in_loop {
+                            WARNING
+                        } else if col < pos {
+                            PLAYING
+                        } else {
+                            MUTED
+                        };
+                        spans.push(Span::styled(
+                            WAVE_GLYPHS[idx].to_string(),
+                            Style::default().fg(ink(app, color)),
+                        ));
+                    } else if col < pos {
+                        spans.push(Span::styled(
+                            "━",
+                            Style::default().fg(ink(app, if in_loop { WARNING } else { PLAYING })),
+                        ));
+                    } else {
+                        spans.push(Span::styled(
+                            "─",
+                            Style::default().fg(ink(app, if in_loop { WARNING } else { DIVIDER })),
+                        ));
+                    }
+                }
+            }
         } else if open_ended {
             spans.push(Span::styled(
                 "━".repeat(bar_w),

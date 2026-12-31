@@ -58,7 +58,7 @@ pub(super) fn format_hz_label(hz: u32) -> String {
 
 /// Live non-audio telemetry passed from `App` into the VFD renderer (zero fake placeholders).
 #[derive(Clone, Copy, Debug)]
-pub(in crate::ui) struct VfdTelemetry<'a> {
+pub(crate) struct VfdTelemetry<'a> {
     pub track_title: &'a str,
     pub engine_label: Option<&'static str>,
     pub master_dsp: &'a MasterDspConfig,
@@ -75,6 +75,7 @@ pub(in crate::ui) struct VfdTelemetry<'a> {
     pub order_loop: bool,
     pub sleep_active: bool,
     pub track_override: bool,
+    pub recording: bool,
     pub status: SignalStatus,
     pub frozen: bool,
     pub reduced_motion: bool,
@@ -332,6 +333,7 @@ pub(in crate::ui) fn render_vfd(
         tel.order_loop,
         tel.sleep_active,
         tel.track_override,
+        tel.recording,
     )
         .hash(&mut hasher);
     (
@@ -473,4 +475,45 @@ pub(in crate::ui) fn render_vfd(
         rgba,
     });
     true
+}
+
+/// Renders a standalone high-resolution VFD Track Card / Postcard directly to a PNG file.
+pub(in crate::ui) fn render_vfd_postcard_png(
+    frame: &VfdFrame<'_>,
+    theme: Theme,
+    width: u32,
+    height: u32,
+    path: &std::path::Path,
+) -> std::io::Result<()> {
+    let pw = width.max(320);
+    let ph = height.max(160);
+    let tc = theme_colors(theme);
+    let geom = GlassRect::from_dims(pw, ph);
+    let compact = ph < 240;
+    let mut canvas = PixelCanvas::default();
+    build_static_faceplate(&mut canvas, pw, ph, geom, &tc, false, false);
+    let sr = frame.tel.sample_rate.max(8_000);
+    match frame.tel.mode {
+        VfdMode::Console => {
+            console::draw_static(&mut canvas, geom, &tc, sr, compact);
+            console::draw_lit(&mut canvas, geom, &tc, frame, compact);
+        }
+        VfdMode::ScopeDeck => {
+            scope_deck::draw_static(&mut canvas, geom, &tc, sr);
+            scope_deck::draw_lit(&mut canvas, geom, &tc, frame);
+        }
+        VfdMode::Perspective => {
+            perspective::draw_static(&mut canvas, geom, &tc, sr);
+            perspective::draw_lit(&mut canvas, geom, &tc, frame);
+        }
+        VfdMode::PeakMonitor => {
+            meter::draw_peak_static(&mut canvas, geom, &tc);
+            meter::draw_peak_lit(&mut canvas, geom, &tc, frame);
+        }
+        VfdMode::ArcVu => {
+            meter::draw_arc_static(&mut canvas, geom, &tc);
+            meter::draw_arc_lit(&mut canvas, geom, &tc, frame);
+        }
+    }
+    canvas.write_png_file(path)
 }

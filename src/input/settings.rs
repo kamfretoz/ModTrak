@@ -448,6 +448,34 @@ pub fn reset_single_setting(app: &mut App, id: SettingId) {
         SettingId::SkipShortSubsongs => {
             app.skip_short_subsongs = d.skip_short_subsongs;
         }
+        SettingId::SidClock => {
+            app.chip_dsp.sid_clock = d.chip_dsp.sid_clock;
+            app.live_mix.chip_dsp = app.chip_dsp;
+            app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
+            app.sync_live_mix();
+        }
+        SettingId::SidFilter => {
+            app.chip_dsp.sid_filter = d.chip_dsp.sid_filter;
+            app.live_mix.chip_dsp = app.chip_dsp;
+            app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
+            app.sync_live_mix();
+        }
+        SettingId::SnesEchoMute => {
+            app.chip_dsp.snes_echo_mute = d.chip_dsp.snes_echo_mute;
+            app.live_mix.chip_dsp = app.chip_dsp;
+            app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
+            app.sync_live_mix();
+        }
+        SettingId::NesClock => {
+            app.chip_dsp.nes_clock = d.chip_dsp.nes_clock;
+            app.live_mix.chip_dsp = app.chip_dsp;
+            app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
+            app.sync_live_mix();
+        }
+        SettingId::CrossfadeSecs => {
+            app.master_dsp.crossfade_secs = d.master_dsp.crossfade_secs;
+            sync_master_dsp(app);
+        }
         SettingId::AllowQueueDuplicates => {
             app.allow_queue_duplicates = d.allow_queue_duplicates;
         }
@@ -487,6 +515,22 @@ pub fn reset_single_setting(app: &mut App, id: SettingId) {
             app.master_dsp.stereo_swap = d.master_dsp.stereo_swap;
             sync_master_dsp(app);
         }
+        SettingId::MasterBs2b => {
+            app.master_dsp.bs2b = d.master_dsp.bs2b;
+            sync_master_dsp(app);
+        }
+        SettingId::MasterColorProfile => {
+            app.master_dsp.color_profile = d.master_dsp.color_profile;
+            sync_master_dsp(app);
+        }
+        SettingId::MasterVarispeed => {
+            app.master_dsp.varispeed = d.master_dsp.varispeed;
+            sync_master_dsp(app);
+        }
+        SettingId::MasterVinylBrake => {
+            app.master_dsp.vinyl_brake = d.master_dsp.vinyl_brake;
+            sync_master_dsp(app);
+        }
         SettingId::MidiEngine => {
             if app.midi_engine != d.midi_engine {
                 app.midi_engine = d.midi_engine;
@@ -511,6 +555,19 @@ pub fn reset_single_setting(app: &mut App, id: SettingId) {
                 let _ = app.reload_current_for_engine_change(false);
             }
         }
+        SettingId::CustomOplBank => {
+            if app.custom_opl_bank.take().is_some() {
+                let _ = app.reload_current_for_engine_change(false);
+                app.message = "Cleared custom OPL bank".to_owned();
+            }
+            return;
+        }
+        SettingId::MidiCcBindings => {
+            let count = app.midi_cc_bindings.len();
+            app.midi_cc_bindings.clear();
+            app.message = format!("Cleared {count} MIDI CC binding(s)");
+            return;
+        }
         SettingId::LibraryFolders => {
             app.message = "Open Library Folders (Enter) to manage folders".to_owned();
             return;
@@ -522,6 +579,38 @@ pub fn reset_single_setting(app: &mut App, id: SettingId) {
             return;
         }
         SettingId::MprisEnabled => app.mpris_enabled = d.mpris_enabled,
+        SettingId::DiscordRpcEnabled => {
+            app.discord_rpc_enabled = d.discord_rpc_enabled;
+            app.integrations.configure(
+                app.discord_rpc_enabled,
+                app.discord_client_id.clone(),
+                app.scrobble_enabled,
+                None,
+            );
+        }
+        SettingId::DiscordClientId => {
+            app.discord_client_id = None;
+            app.integrations.configure(
+                app.discord_rpc_enabled,
+                None,
+                app.scrobble_enabled,
+                None,
+            );
+            app.message = "Cleared Discord Client ID".to_owned();
+        }
+        SettingId::ScrobbleEnabled => {
+            app.scrobble_enabled = d.scrobble_enabled;
+            app.integrations.configure(
+                app.discord_rpc_enabled,
+                app.discord_client_id.clone(),
+                app.scrobble_enabled,
+                None,
+            );
+        }
+        SettingId::ListenBrainzToken => {
+            app.listenbrainz_token = None;
+            app.message = "Cleared ListenBrainz token".to_owned();
+        }
         SettingId::SleepTimer => app.set_timer_preset(crate::app::timer::TimerPreset::Off),
         SettingId::DesktopAlerts => app.desktop_alerts = d.desktop_alerts,
         SettingId::PauseWhenUnfocused => app.pause_when_unfocused = d.pause_when_unfocused,
@@ -606,6 +695,41 @@ pub fn apply_setting(app: &mut App, id: SettingId, forward: bool) {
         SettingId::Repeat => app.queue.step_repeat(forward),
         SettingId::Shuffle => app.queue.toggle_shuffle(),
         SettingId::MprisEnabled => app.mpris_enabled = !app.mpris_enabled,
+        SettingId::DiscordRpcEnabled => {
+            app.discord_rpc_enabled = !app.discord_rpc_enabled;
+            app.integrations.configure(
+                app.discord_rpc_enabled,
+                app.discord_client_id.clone(),
+                app.scrobble_enabled,
+                None,
+            );
+        }
+        SettingId::DiscordClientId => {
+            let text = app.discord_client_id.clone().unwrap_or_default();
+            app.modal_cursor = text.len();
+            app.overlay = crate::app::Overlay::SettingText {
+                setting: SettingId::DiscordClientId,
+                text,
+                masked: false,
+            };
+        }
+        SettingId::ScrobbleEnabled => {
+            app.scrobble_enabled = !app.scrobble_enabled;
+            app.integrations.configure(
+                app.discord_rpc_enabled,
+                app.discord_client_id.clone(),
+                app.scrobble_enabled,
+                None,
+            );
+        }
+        SettingId::ListenBrainzToken => {
+            app.modal_cursor = 0;
+            app.overlay = crate::app::Overlay::SettingText {
+                setting: SettingId::ListenBrainzToken,
+                text: String::new(),
+                masked: true,
+            };
+        }
         SettingId::SleepTimer => app.step_timer_preset(forward),
         SettingId::DesktopAlerts => app.desktop_alerts = !app.desktop_alerts,
         SettingId::PauseWhenUnfocused => app.pause_when_unfocused = !app.pause_when_unfocused,
@@ -797,6 +921,40 @@ pub fn apply_setting(app: &mut App, id: SettingId, forward: bool) {
         SettingId::SkipShortSubsongs => {
             app.skip_short_subsongs = !app.skip_short_subsongs;
         }
+        SettingId::SidClock => {
+            app.chip_dsp.sid_clock = app.chip_dsp.sid_clock.step(forward);
+            app.live_mix.chip_dsp = app.chip_dsp;
+            app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
+            app.sync_live_mix();
+        }
+        SettingId::SidFilter => {
+            app.chip_dsp.sid_filter = !app.chip_dsp.sid_filter;
+            app.live_mix.chip_dsp = app.chip_dsp;
+            app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
+            app.sync_live_mix();
+        }
+        SettingId::SnesEchoMute => {
+            app.chip_dsp.snes_echo_mute = !app.chip_dsp.snes_echo_mute;
+            app.live_mix.chip_dsp = app.chip_dsp;
+            app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
+            app.sync_live_mix();
+        }
+        SettingId::NesClock => {
+            app.chip_dsp.nes_clock = app.chip_dsp.nes_clock.step(forward);
+            app.live_mix.chip_dsp = app.chip_dsp;
+            app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
+            app.sync_live_mix();
+        }
+        SettingId::CrossfadeSecs => {
+            let cur = app.master_dsp.crossfade_secs;
+            let next = if forward {
+                (cur + 0.5).min(10.0)
+            } else {
+                (cur - 0.5).max(0.0)
+            };
+            app.master_dsp.crossfade_secs = (next * 2.0).round() / 2.0;
+            sync_master_dsp(app);
+        }
         SettingId::AllowQueueDuplicates => {
             app.allow_queue_duplicates = !app.allow_queue_duplicates;
         }
@@ -870,6 +1028,28 @@ pub fn apply_setting(app: &mut App, id: SettingId, forward: bool) {
         }
         SettingId::MasterStereoSwap => {
             app.master_dsp.stereo_swap = !app.master_dsp.stereo_swap;
+            sync_master_dsp(app);
+        }
+        SettingId::MasterBs2b => {
+            app.master_dsp.bs2b = app.master_dsp.bs2b.step(forward);
+            sync_master_dsp(app);
+        }
+        SettingId::MasterColorProfile => {
+            app.master_dsp.color_profile = app.master_dsp.color_profile.step(forward);
+            sync_master_dsp(app);
+        }
+        SettingId::MasterVarispeed => {
+            let cur = (app.master_dsp.varispeed * 20.0).round() as i32;
+            let next = if forward {
+                (cur + 1).min(40)
+            } else {
+                (cur - 1).max(10)
+            };
+            app.master_dsp.varispeed = next as f32 / 20.0;
+            sync_master_dsp(app);
+        }
+        SettingId::MasterVinylBrake => {
+            app.master_dsp.vinyl_brake = !app.master_dsp.vinyl_brake;
             sync_master_dsp(app);
         }
         SettingId::MidiEngine => {
@@ -955,6 +1135,28 @@ pub fn apply_setting(app: &mut App, id: SettingId, forward: bool) {
                         crate::audio::registry::opl_bank_name(app.opl_bank).unwrap_or("OPL3 Bank");
                     app.message = format!("OPL3 FM Bank {}: {name}", app.opl_bank);
                 }
+            }
+        }
+        SettingId::CustomOplBank => {
+            let text = app
+                .custom_opl_bank
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            app.modal_cursor = text.len();
+            app.overlay = crate::app::Overlay::SettingText {
+                setting: SettingId::CustomOplBank,
+                text,
+                masked: false,
+            };
+        }
+        SettingId::MidiCcBindings => {
+            if !app.midi_cc_bindings.is_empty() {
+                let count = app.midi_cc_bindings.len();
+                app.midi_cc_bindings.clear();
+                app.message = format!("Cleared {count} MIDI CC binding(s)");
+            } else {
+                app.message = "No MIDI CC bindings learned yet".to_owned();
             }
         }
         SettingId::VisualMode => app.step_visual(forward),
@@ -1223,6 +1425,26 @@ pub(super) fn apply_setting_index(app: &mut App, id: SettingId, idx: usize) {
             if let Some(&v) = modtrak_audio_core::DitherMode::ALL.get(idx) {
                 app.tracker_dsp.dither = v;
                 app.live_mix.dsp.dither = v;
+                app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
+                app.sync_live_mix();
+            }
+        }
+        SettingId::MasterBs2b => {
+            if let Some(&v) = modtrak_audio_core::Bs2bPreset::ALL.get(idx) {
+                app.master_dsp.bs2b = v;
+                sync_master_dsp(app);
+            }
+        }
+        SettingId::MasterColorProfile => {
+            if let Some(&v) = modtrak_audio_core::ColorProfile::ALL.get(idx) {
+                app.master_dsp.color_profile = v;
+                sync_master_dsp(app);
+            }
+        }
+        SettingId::SidClock => {
+            if let Some(&v) = modtrak_audio_core::ChipClockOverride::ALL.get(idx) {
+                app.chip_dsp.sid_clock = v;
+                app.live_mix.chip_dsp = app.chip_dsp;
                 app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
                 app.sync_live_mix();
             }

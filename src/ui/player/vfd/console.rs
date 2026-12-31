@@ -1643,7 +1643,11 @@ fn draw_annunciator_bank(
             frame.is_some_and(|f| f.tel.sleep_active),
             tc.warning,
         ),
-        ("OVR", frame.is_some_and(|f| f.tel.track_override), tc.focus),
+        if frame.is_some_and(|f| f.tel.recording) {
+            ("REC", true, tc.error)
+        } else {
+            ("OVR", frame.is_some_and(|f| f.tel.track_override), tc.focus)
+        },
     ];
 
     for (i, &(text, on, col)) in badges.iter().enumerate() {

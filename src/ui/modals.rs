@@ -129,6 +129,51 @@ pub(in crate::ui) fn render(frame: &mut Frame<'_>, app: &mut App, main: Rect) {
                 DEFAULT_HINTS,
             )
         }
+        Overlay::SettingText {
+            setting,
+            text,
+            masked,
+        } => {
+            let (title, hint) = match setting {
+                crate::ui::settings::SettingId::CustomOplBank => (
+                    "Custom OPL Bank",
+                    "Path to .wopl/.op2/.ad/.opl/.tmb (empty clears)",
+                ),
+                crate::ui::settings::SettingId::DiscordClientId => (
+                    "Discord Client ID",
+                    "Discord application ID (empty clears)",
+                ),
+                crate::ui::settings::SettingId::ListenBrainzToken => (
+                    "ListenBrainz Token",
+                    "User token, hidden while typing (empty clears)",
+                ),
+                _ => ("Edit setting", "Leave empty to clear"),
+            };
+            let displayed = if *masked {
+                "*".repeat(text.chars().count())
+            } else {
+                text.clone()
+            };
+            let cursor = if *masked {
+                displayed.len()
+            } else {
+                app.modal_cursor
+            };
+            let mut value_spans = vec![Span::styled("Value: ", Style::default().fg(ink(app, MUTED)))];
+            push_text_cursor_spans(
+                &mut value_spans,
+                app,
+                &displayed,
+                cursor,
+                Style::default().fg(ink(app, TEXT)),
+                Style::default().fg(ink(app, FOCUS)),
+            );
+            let lines = vec![
+                Line::from(value_spans),
+                Line::from(Span::styled(hint, Style::default().fg(ink(app, MUTED)))),
+            ];
+            render_styled_box(frame, app, main, 68, 8, title, lines, FOCUS, DEFAULT_HINTS)
+        }
         Overlay::Bank(_) => {
             crate::ui::soundfont::render(frame, app, main);
         }
@@ -342,6 +387,16 @@ pub(in crate::ui) fn render(frame: &mut Frame<'_>, app: &mut App, main: Rect) {
             let ui = ui.clone();
             render_subsongs_box(frame, app, main, &ui)
         }
+        Overlay::CommandPalette { query, selected } => {
+            let query = query.clone();
+            let selected = *selected;
+            render_command_palette(frame, app, main, &query, selected)
+        }
+        Overlay::Abx(st) => {
+            let st = st.clone();
+            render_abx_box(frame, app, main, &st)
+        }
+        Overlay::Stats => render_stats_box(frame, app, main),
         Overlay::Import(dialog) => {
             if matches!(dialog.phase, Phase::Preview) && main.height < 5 {
                 let selected = dialog.candidates.get(dialog.selected);
@@ -410,6 +465,252 @@ const SUBSONG_STD_HINTS: &[(&str, &str)] = &[
     ("Enter", "play"),
     ("Esc", "close"),
 ];
+const PALETTE_HINTS: &[(&str, &str)] = &[
+    ("↑/↓", "move"),
+    ("Enter", "run"),
+    ("Esc", "close"),
+];
+const ABX_HINTS: &[(&str, &str)] = &[
+    ("1/2/3", "listen A/B/X"),
+    ("a/b", "guess X"),
+    ("r", "reset"),
+    ("Esc", "close"),
+];
+
+fn render_abx_box(
+    frame: &mut Frame<'_>,
+    app: &mut App,
+    main: Rect,
+    st: &crate::app::AbxState,
+) {
+    let active_mark = if app.ascii_mode { "*" } else { "▶" };
+    let slot_line = |idx: u8, tag: &str, name: &str| {
+        let on = st.active_slot == idx;
+        let prefix = if on { active_mark } else { " " };
+        Line::from(vec![
+            Span::styled(
+                format!(" {prefix} [{tag}] "),
+                Style::default()
+                    .fg(ink(app, if on { FOCUS } else { MUTED }))
+                    .add_modifier(if on { Modifier::BOLD } else { Modifier::empty() }),
+            ),
+            Span::styled(
+                name.to_owned(),
+                Style::default()
+                    .fg(ink(app, if on { PLAYING } else { TEXT }))
+                    .add_modifier(if on { Modifier::BOLD } else { Modifier::empty() }),
+            ),
+        ])
+    };
+    let p_val = crate::app::binomial_p_value(st.trials, st.correct);
+    let score_text = if st.trials == 0 {
+        "No guesses yet. Listen to 1 (A), 2 (B), 3 (X), then press a or b.".to_owned()
+    } else {
+        let sig = if p_val < 0.05 { " (p < 0.05 significant)" } else { "" };
+        format!("Score: {}/{}  |  p = {:.4}{sig}", st.correct, st.trials, p_val)
+    };
+    let last_text = match st.last_result {
+        Some(true) => ("Last trial: CORRECT", PLAYING),
+        Some(false) => ("Last trial: incorrect", WARNING),
+        None => ("Press 1, 2, 3 to switch between A, B, and blind X.", MUTED),
+    };
+    let lines = vec![
+        slot_line(0, "1: A", &st.label_a),
+        slot_line(1, "2: B", &st.label_b),
+        slot_line(2, "3: X", "Blind sample (either A or B)"),
+        Line::from(""),
+        Line::from(Span::styled(
+            score_text,
+            Style::default()
+                .fg(ink(app, if st.trials > 0 && p_val < 0.05 { PLAYING } else { INFO }))
+                .add_modifier(Modifier::BOLD),
+        )),
+        Line::from(Span::styled(
+            last_text.0,
+            Style::default().fg(ink(app, last_text.1)),
+        )),
+    ];
+    let width = main.width.saturating_sub(4).clamp(48, 68);
+    let height = 12u16.min(main.height.saturating_sub(2).max(8));
+    render_styled_box(
+        frame,
+        app,
+        main,
+        width,
+        height,
+        "Blind ABX Comparison",
+        lines,
+        INFO,
+        ABX_HINTS,
+    );
+}
+
+fn render_stats_box(frame: &mut Frame<'_>, app: &mut App, main: Rect) {
+    let stats = app.library.stats_summary();
+    let hours = stats.total_duration_secs / 3600;
+    let mins = (stats.total_duration_secs % 3600) / 60;
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled("Indexed Tracks: ", Style::default().fg(ink(app, MUTED))),
+            Span::styled(
+                format!(
+                    "{}  ({hours}h {mins:02}m total)",
+                    stats.total_tracks
+                ),
+                Style::default()
+                    .fg(ink(app, TEXT))
+                    .add_modifier(Modifier::BOLD),
+            ),
+        ]),
+        Line::from(vec![
+            Span::styled("Played / Starred: ", Style::default().fg(ink(app, MUTED))),
+            Span::styled(
+                format!(
+                    "{} played  ·  {} favorites",
+                    stats.played_tracks, stats.favorite_tracks
+                ),
+                Style::default().fg(ink(app, PLAYING)),
+            ),
+        ]),
+        Line::from(vec![
+            Span::styled("Duplicate Candidates: ", Style::default().fg(ink(app, MUTED))),
+            Span::styled(
+                format!(
+                    "{} groups ({} extra files). Filter with dup:yes",
+                    stats.duplicate_groups, stats.duplicate_files
+                ),
+                Style::default().fg(ink(
+                    app,
+                    if stats.duplicate_groups > 0 {
+                        WARNING
+                    } else {
+                        MUTED
+                    },
+                )),
+            ),
+        ]),
+        Line::from(""),
+        Line::from(Span::styled(
+            "Top Formats",
+            Style::default()
+                .fg(ink(app, INFO))
+                .add_modifier(Modifier::BOLD),
+        )),
+    ];
+    for (fmt, count) in stats.top_formats.iter().take(6) {
+        lines.push(Line::from(Span::styled(
+            format!("  {fmt:<10} {count:>5} tracks"),
+            Style::default().fg(ink(app, TEXT)),
+        )));
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        "Smart filters: fmt:xm  ch:>4  fav:yes  unplayed:yes  dup:yes",
+        Style::default().fg(ink(app, MUTED)),
+    )));
+    let width = main.width.saturating_sub(4).clamp(50, 68);
+    let height = (lines.len() as u16 + 4).clamp(10, main.height.saturating_sub(2).max(10));
+    render_styled_box(
+        frame,
+        app,
+        main,
+        width,
+        height,
+        "Listening Stats & Library Health",
+        lines,
+        INFO,
+        &[("Enter/Esc", "close")],
+    );
+}
+
+fn render_command_palette(
+    frame: &mut Frame<'_>,
+    app: &mut App,
+    main: Rect,
+    query: &str,
+    selected: usize,
+) {
+    let items = app.palette_items(query);
+    let total = items.len();
+    let clamped = selected.min(total.saturating_sub(1));
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut input_spans = vec![Span::styled(
+        "> ",
+        Style::default()
+            .fg(ink(app, FOCUS))
+            .add_modifier(Modifier::BOLD),
+    )];
+    push_text_cursor_spans(
+        &mut input_spans,
+        app,
+        query,
+        app.modal_cursor,
+        Style::default().fg(ink(app, TEXT)),
+        Style::default().fg(ink(app, FOCUS)),
+    );
+    if query.is_empty() {
+        input_spans.push(Span::styled(
+            "  type to filter actions, themes, presets, playlists...",
+            Style::default().fg(ink(app, MUTED)),
+        ));
+    }
+    lines.push(Line::from(input_spans));
+    lines.push(Line::from(""));
+
+    let max_visible = main.height.saturating_sub(8).clamp(4, 14) as usize;
+    let scroll_off = if clamped >= max_visible {
+        clamped + 1 - max_visible
+    } else {
+        0
+    };
+    if items.is_empty() {
+        lines.push(Line::from(Span::styled(
+            format!("No commands match \"{}\"", safe_text(query)),
+            Style::default().fg(ink(app, MUTED)),
+        )));
+    } else {
+        let marker = if app.ascii_mode { ">" } else { "▸" };
+        for (idx, (label, category, _)) in items
+            .iter()
+            .enumerate()
+            .skip(scroll_off)
+            .take(max_visible)
+        {
+            let is_sel = idx == clamped;
+            let prefix = if is_sel { marker } else { " " };
+            let spans = vec![
+                Span::styled(
+                    format!("{prefix} [{category:<9}] "),
+                    Style::default().fg(ink(app, if is_sel { FOCUS } else { MUTED })),
+                ),
+                Span::styled(
+                    safe_text(label).into_owned(),
+                    Style::default()
+                        .fg(ink(app, if is_sel { FOCUS } else { TEXT }))
+                        .add_modifier(if is_sel {
+                            Modifier::BOLD
+                        } else {
+                            Modifier::empty()
+                        }),
+                ),
+            ];
+            lines.push(Line::from(spans));
+        }
+    }
+    let width = main.width.saturating_sub(4).clamp(44, 72);
+    let height = (lines.len() as u16 + 4).clamp(8, main.height.saturating_sub(2).max(8));
+    render_styled_box(
+        frame,
+        app,
+        main,
+        width,
+        height,
+        &format!("Command Palette ({total})"),
+        lines,
+        FOCUS,
+        PALETTE_HINTS,
+    );
+}
 
 fn render_bookmarks_box(frame: &mut Frame<'_>, app: &mut App, main: Rect, selected: usize) {
     let bm_len = app.track_bookmarks.len();
@@ -1745,6 +2046,7 @@ fn information(app: &App) -> String {
             duration_seconds,
             events,
             channels,
+            ..
         })) = app.file_info_cache.get(&path)
         {
             lines.push(format!(
@@ -1814,7 +2116,7 @@ fn information(app: &App) -> String {
                     ));
                 }
                 if app.bank.is_none() {
-                    lines.push("No SF2 — SoundFont playback unavailable".to_owned());
+                    lines.push("No SF2 loaded. SoundFont playback unavailable.".to_owned());
                 }
             }
             Ok(crate::audio::MidiBackendId::Hardware) => {

@@ -45,6 +45,7 @@ pub struct Dialog {
     pub bit_depth: WavBitDepth,
     pub sample_rate: u32,
     pub stems: bool,
+    pub respect_mutes: bool,
     pub phase: Phase,
 }
 
@@ -65,6 +66,7 @@ impl Dialog {
             bit_depth: WavBitDepth::Pcm16,
             sample_rate,
             stems: false,
+            respect_mutes: false,
             phase: Phase::Configure,
         }
     }
@@ -252,8 +254,21 @@ impl App {
             tracker_engine: self.tracker_engine,
             midi_engine: self.midi_engine,
             opl_bank: self.opl_bank,
+            custom_opl_bank: self.custom_opl_bank.clone(),
             sample_rate: effective_rate,
             subsong: dialog.subsong,
+            all_subsongs: false,
+            mute_mask: if dialog.respect_mutes {
+                let mut mask = 0_u64;
+                for (ch, ovr) in self.live_mix.channels.iter().enumerate().take(64) {
+                    if self.live_mix.is_channel_muted(ch) || ovr.muted {
+                        mask |= 1_u64 << ch;
+                    }
+                }
+                mask
+            } else {
+                0
+            },
             bit_depth: dialog.format.as_bit_depth(),
             max_duration: None,
             stems: dialog.stems,
@@ -291,6 +306,110 @@ impl App {
             self.message = "Audio export cancelled".to_owned();
         }
         self.overlay = Overlay::None;
+    }
+
+    pub fn export_vfd_snapshot(&mut self) {
+        let snap = self.controller.as_ref().map(|c| c.current());
+        let title = snap
+            .as_ref()
+            .and_then(|s| s.metadata.as_ref().map(|m| m.title.clone()))
+            .or_else(|| {
+                snap.as_ref()
+                    .and_then(|s| s.chip_metadata.as_ref().map(|m| m.title.clone()))
+            })
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| "modtrak".to_owned());
+        let slug: String = title
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .take(40)
+            .collect();
+        let slug = slug.trim_matches('_');
+        let stem = if slug.is_empty() { "modtrak" } else { slug };
+        let base_dir = self
+            .browser
+            .as_ref()
+            .map(|b| b.cwd.clone())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let out_path = base_dir.join(format!("{stem}_card.png"));
+        let status = match snap.as_ref().map(|s| &s.state) {
+            Some(crate::audio::State::Playing) => crate::ui::player::SignalStatus::Playing,
+            Some(crate::audio::State::Paused) => crate::ui::player::SignalStatus::Paused,
+            _ => crate::ui::player::SignalStatus::NoData,
+        };
+        let tel = crate::ui::player::vfd::VfdTelemetry {
+            track_title: &title,
+            engine_label: snap
+                .as_ref()
+                .and_then(|s| s.active_engine)
+                .map(|e| e.label()),
+            master_dsp: &self.master_dsp,
+            gain: snap.as_ref().map_or(self.storage.settings.volume, |s| s.gain),
+            muted: snap.as_ref().map_or(self.storage.settings.muted, |s| s.muted),
+            playback_secs: snap.as_ref().map_or(0.0, |s| s.seconds),
+            sample_rate: snap.as_ref().map_or(48_000, |s| s.sample_rate),
+            tracker_order: snap
+                .as_ref()
+                .and_then(|s| s.tracker_position)
+                .and_then(|p| usize::try_from(p.order).ok()),
+            tracker_row: snap
+                .as_ref()
+                .and_then(|s| s.tracker_position)
+                .and_then(|p| usize::try_from(p.row).ok()),
+            tracker_bpm: snap
+                .as_ref()
+                .and_then(|s| s.tracker_position)
+                .and_then(|p| u16::try_from(p.tempo).ok()),
+            repeat: self.queue.repeat(),
+            shuffle: self.queue.shuffle(),
+            ab_loop: self.ab_loop.0.is_some() && self.ab_loop.1.is_some(),
+            order_loop: self.order_loop.is_some(),
+            sleep_active: self.sleep_timer.is_active(),
+            track_override: self.track_override_active,
+            recording: self.recording_path.is_some(),
+            status,
+            frozen: self.visual_state.frozen,
+            reduced_motion: self.visual_state.reduced_motion,
+            mode: self.visual_vfd_mode,
+        };
+        match self
+            .visual_state
+            .export_vfd_postcard_png(&tel, self.theme, 1280, 540, &out_path)
+        {
+            Ok(()) => self.message = format!("Saved VFD card: {}", out_path.display()),
+            Err(err) => self.message = format!("! Snapshot failed: {err}"),
+        }
+    }
+
+    pub fn toggle_live_recording(&mut self) {
+        let Some(controller) = &self.controller else {
+            self.message = "! Audio output unavailable".to_owned();
+            return;
+        };
+        if let Some(path) = self.recording_path.take() {
+            let _ = controller.stop_recording();
+            self.message = format!("Saved live recording: {}", path.display());
+            return;
+        }
+        let base_dir = self
+            .browser
+            .as_ref()
+            .map(|b| b.cwd.clone())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let ts = chrono::Local::now().format("%Y%m%d_%H%M%S");
+        let path = base_dir.join(format!("modtrak_rec_{ts}.wav"));
+        if controller.start_recording(path.clone()) {
+            self.message = format!("REC started -> {}", path.display());
+            self.recording_path = Some(path);
+        } else {
+            self.message = "! Failed to start live recording".to_owned();
+        }
     }
 
     pub fn poll_export(&mut self) -> bool {

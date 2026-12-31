@@ -74,6 +74,7 @@ impl App {
             settings.tracker_engine = self.tracker_engine;
             settings.midi_engine = self.midi_engine;
             settings.opl_bank = self.opl_bank;
+        settings.custom_opl_bank = self.custom_opl_bank.as_deref().map(NativePath::from_path);
             settings.midi_loop_policy = self.midi_loop_policy;
             settings.tracker_dsp = self.tracker_dsp.clone();
             settings.master_dsp = self.master_dsp.clone();
@@ -134,6 +135,11 @@ impl App {
         settings.mouse_enabled = self.mouse_enabled;
         settings.keymap_mode = self.keymap_mode;
         settings.keybindings = self.keybindings.clone();
+        settings.midi_cc_bindings = self.midi_cc_bindings.clone();
+        settings.discord_rpc_enabled = self.discord_rpc_enabled;
+        settings.discord_client_id = self.discord_client_id.clone();
+        settings.scrobble_enabled = self.scrobble_enabled;
+        settings.listenbrainz_token = self.listenbrainz_token.clone();
         settings.startup_tab = self.startup_tab;
         settings.transport_size = self.transport_size;
         settings.ui_density = self.ui_density;
@@ -144,6 +150,7 @@ impl App {
         settings.format_profiles = self.format_profiles.clone();
         settings.library_sources = self.library_sources.clone();
         settings.sid_silence_timeout_secs = self.sid_silence_timeout_secs;
+        settings.chip_dsp = self.chip_dsp;
         settings.hvsc_root = self.hvsc_root.as_deref().map(NativePath::from_path);
         settings.library_show_filenames = self.library.show_filenames;
         settings.skip_short_subsongs = self.skip_short_subsongs;
@@ -420,6 +427,17 @@ impl App {
         self.mouse_enabled = settings.mouse_enabled;
         self.keymap_mode = settings.keymap_mode;
         self.keybindings = settings.keybindings.clone();
+        self.midi_cc_bindings = settings.midi_cc_bindings.clone();
+        self.discord_rpc_enabled = settings.discord_rpc_enabled;
+        self.discord_client_id = settings.discord_client_id.clone();
+        self.scrobble_enabled = settings.scrobble_enabled;
+        self.listenbrainz_token = settings.listenbrainz_token.clone();
+        self.integrations.configure(
+            self.discord_rpc_enabled,
+            self.discord_client_id.clone(),
+            self.scrobble_enabled,
+            None,
+        );
         self.rebuild_keymap();
         self.startup_tab = settings.startup_tab;
         self.transport_size = settings.transport_size;
@@ -432,12 +450,18 @@ impl App {
         self.midi_in_port = settings.midi_in_port.clone();
         self.reconnect_midi_input();
         self.opl_bank = settings.opl_bank;
+        self.custom_opl_bank = settings
+            .custom_opl_bank
+            .as_ref()
+            .and_then(|p| p.on_host(None).ok().flatten());
         self.midi_loop_policy = settings.midi_loop_policy;
         self.tracker_dsp = settings.tracker_dsp.clone();
         self.master_dsp = settings.master_dsp.clone();
+        self.chip_dsp = settings.chip_dsp;
         self.format_profiles = settings.format_profiles.clone();
         self.live_mix.dsp = self.tracker_dsp.clone();
         self.live_mix.master_dsp = self.master_dsp.clone();
+        self.live_mix.chip_dsp = self.chip_dsp;
         self.live_mix.midi_loop_policy = self.midi_loop_policy;
         self.live_mix.revision = self.live_mix.revision.wrapping_add(1);
         self.sync_live_mix();
@@ -645,6 +669,9 @@ impl App {
                 }
                 self.storage.settings = settings;
                 self.apply_cli_session_overrides();
+                if self.storage.startup_options.mini {
+                    self.mini_mode = true;
+                }
                 if self.storage.startup_options.device.is_none()
                     && self.output_device.is_some()
                     && self

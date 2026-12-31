@@ -110,6 +110,10 @@ pub(super) fn overlay(app: &mut App, key: KeyEvent) {
         | Overlay::Logs(_)
         | Overlay::Bookmarks { .. }
         | Overlay::SettingPicker { .. }
-        | Overlay::Subsongs(_) => {}
+        | Overlay::SettingText { .. }
+        | Overlay::Subsongs(_)
+        | Overlay::CommandPalette { .. }
+        | Overlay::Abx(_)
+        | Overlay::Stats => {}
     }
 }

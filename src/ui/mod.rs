@@ -276,8 +276,20 @@ pub fn render_at(frame: &mut Frame<'_>, app: &mut App, now: Instant) {
     let transport_state = transport::TransportState::from_snapshot(snapshot.as_ref(), fault);
     let error = snapshot_error(snapshot.as_ref(), fault).unwrap_or_else(|| app.message.clone());
 
-    if area.width < 20 || area.height < 6 {
+    if area.width < 20 || area.height < 3 {
         render_micro_screen(frame, app, area, transport_state.label());
+        return;
+    }
+    if app.mini_mode || area.height < 6 {
+        render_mini_player(frame, app, area, snapshot.as_ref(), transport_state.label());
+        if !matches!(app.overlay, crate::app::Overlay::None) {
+            modals::render(frame, app, area);
+        }
+        palette::apply_theme(frame, app.theme);
+        app.color_depth.apply(frame);
+        if app.safe_glyphs && !app.ascii_mode {
+            palette::apply_safe_glyphs(frame);
+        }
         return;
     }
 
@@ -610,6 +622,7 @@ pub fn render_at(frame: &mut Frame<'_>, app: &mut App, now: Instant) {
                     order_loop: app.order_loop.is_some(),
                     sleep_active: app.sleep_timer.is_active(),
                     track_override: app.track_override_active,
+                    recording: app.recording_path.is_some(),
                     status: signal,
                     frozen: app.visual_state.frozen,
                     reduced_motion: app.visual_state.reduced_motion,
@@ -1091,6 +1104,14 @@ fn render_micro_screen(frame: &mut Frame<'_>, app: &App, area: Rect, state_label
             format!("Seek: {}{cursor}\nEnter OK Esc Cancel", safe_text(text)),
             TEXT,
         ),
+        crate::app::Overlay::SettingText { text, masked, .. } => {
+            let shown = if *masked {
+                std::borrow::Cow::Owned("*".repeat(text.chars().count()))
+            } else {
+                safe_text(text)
+            };
+            (format!("Value: {shown}{cursor}\nEnter OK Esc Cancel"), TEXT)
+        }
         crate::app::Overlay::Clear => ("Clear queue?\ny Yes Esc Cancel".to_owned(), WARNING),
         crate::app::Overlay::Playlist { text, save } => (
             format!(
@@ -1160,6 +1181,15 @@ fn render_micro_screen(frame: &mut Frame<'_>, app: &App, area: Rect, state_label
             "Subsong Picker\n/ Filter  Enter Play\nEsc Close".to_owned(),
             TEXT,
         ),
+        crate::app::Overlay::CommandPalette { query, .. } => (
+            format!("Cmd: {}{cursor}\nEnter Run  Esc Close", safe_text(query)),
+            TEXT,
+        ),
+        crate::app::Overlay::Abx(st) => (
+            format!("ABX {}/{}\n1/2/3 Listen  a/b Guess", st.correct, st.trials),
+            TEXT,
+        ),
+        crate::app::Overlay::Stats => ("Library Stats\nEsc Close".to_owned(), TEXT),
     };
     for line in guidance.lines() {
         lines.push(Line::from(Span::styled(
@@ -1176,6 +1206,177 @@ fn render_micro_screen(frame: &mut Frame<'_>, app: &App, area: Rect, state_label
     if app.safe_glyphs && !app.ascii_mode {
         palette::apply_safe_glyphs(frame);
     }
+}
+
+fn render_mini_player(
+    frame: &mut Frame<'_>,
+    app: &App,
+    area: Rect,
+    snapshot: Option<&Snapshot>,
+    state_label: &str,
+) {
+    use ratatui::style::Modifier;
+    use ratatui::text::{Line, Span};
+
+    let state_color = match state_label {
+        "PLAYING" => PLAYING,
+        "ERROR" => ERROR,
+        "PAUSED" | "LOADING" | "SEEKING" => WARNING,
+        _ => MUTED,
+    };
+    let state_glyph = match (state_label, app.ascii_mode) {
+        ("PLAYING", true) => ">",
+        ("PLAYING", false) => "▶",
+        ("PAUSED", true) => "||",
+        ("PAUSED", false) => "⏸",
+        ("LOADING" | "SEEKING", true) => "..",
+        ("LOADING" | "SEEKING", false) => "⋯",
+        ("ERROR", _) => "!",
+        (_, true) => "[]",
+        (_, false) => "■",
+    };
+
+    let title = track_title(app, snapshot);
+    let vol_pct = app
+        .controller
+        .as_ref()
+        .map_or(100u16, |c| (c.gain() * 100.0).round() as u16);
+    let muted = app.controller.as_ref().is_some_and(|c| c.muted());
+    let vol_str = if muted {
+        "MUTE".to_owned()
+    } else {
+        format!("{vol_pct:3}%")
+    };
+    let rec_badge = app.recording_path.is_some();
+
+    let elapsed = snapshot.as_ref().map_or(Duration::ZERO, |s| {
+        crate::secs_to_duration(s.song_frame as f64 / f64::from(s.sample_rate))
+    });
+    let total = snapshot
+        .as_ref()
+        .and_then(|s| s.duration)
+        .filter(|d| d.is_finite() && *d > 0.0)
+        .map(crate::secs_to_duration);
+    let time_str = match total {
+        Some(dur) => format!(
+            "{} / {}",
+            text::format_total_duration(elapsed),
+            text::format_total_duration(dur)
+        ),
+        None => text::format_total_duration(elapsed),
+    };
+    let progress = total
+        .filter(|d| !d.is_zero())
+        .map_or(0.0, |d| (elapsed.as_secs_f64() / d.as_secs_f64()).clamp(0.0, 1.0));
+
+    let width = area.width as usize;
+    let mut lines: Vec<Line<'static>> = Vec::with_capacity(area.height as usize);
+
+    // Line 1: State + Title + REC + Volume
+    let right_reserved = vol_str.len() + if rec_badge { 7 } else { 2 };
+    let title_budget = width.saturating_sub(state_glyph.len() + right_reserved + 4);
+    let clipped_title = clip_ellipsis(&safe_text(&title), title_budget, app.ascii_mode).into_owned();
+    let mut line1 = vec![
+        Span::styled(
+            format!(" {state_glyph} "),
+            Style::default()
+                .fg(ink(app, state_color))
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            clipped_title,
+            Style::default()
+                .fg(ink(app, TEXT))
+                .add_modifier(Modifier::BOLD),
+        ),
+    ];
+    if rec_badge {
+        line1.push(Span::styled(
+            " [REC]",
+            Style::default()
+                .fg(ink(app, ERROR))
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
+    line1.push(Span::styled(
+        format!("  {vol_str}"),
+        Style::default().fg(ink(app, if muted { WARNING } else { INFO })),
+    ));
+    lines.push(Line::from(line1));
+
+    // Line 2: Progress bar + elapsed/total + repeat/shuffle
+    if area.height >= 2 {
+        let flags = format!(
+            "{}{}",
+            match app.queue.repeat() {
+                crate::queue::Repeat::Off => "",
+                crate::queue::Repeat::All => " R:ALL",
+                crate::queue::Repeat::One => " R:ONE",
+            },
+            if app.queue.shuffle() { " SHF" } else { "" }
+        );
+        let bar_w = width
+            .saturating_sub(time_str.len() + flags.len() + 6)
+            .clamp(6, 48);
+        let filled = ((progress * bar_w as f64).round() as usize).min(bar_w);
+        let (fill_ch, empty_ch) = if app.ascii_mode { ('#', '-') } else { ('━', '─') };
+        let bar_done: String = std::iter::repeat_n(fill_ch, filled).collect();
+        let bar_rem: String = std::iter::repeat_n(empty_ch, bar_w.saturating_sub(filled)).collect();
+        lines.push(Line::from(vec![
+            Span::raw(" "),
+            Span::styled(bar_done, Style::default().fg(ink(app, FOCUS))),
+            Span::styled(bar_rem, Style::default().fg(ink(app, MUTED))),
+            Span::styled(format!("  {time_str}"), Style::default().fg(ink(app, TEXT))),
+            Span::styled(flags, Style::default().fg(ink(app, INFO))),
+        ]));
+    }
+
+    // Line 3: Stereo VU strip + quick hints
+    if area.height >= 3 {
+        let meter_w = 10usize;
+        let l_fill = ((app.dsp_levels.peak[0].clamp(0.0, 1.0) * meter_w as f32).round() as usize)
+            .min(meter_w);
+        let r_fill = ((app.dsp_levels.peak[1].clamp(0.0, 1.0) * meter_w as f32).round() as usize)
+            .min(meter_w);
+        let (on_ch, off_ch) = if app.ascii_mode { ('=', '.') } else { ('█', '░') };
+        let l_bar: String = std::iter::repeat_n(on_ch, l_fill)
+            .chain(std::iter::repeat_n(off_ch, meter_w - l_fill))
+            .collect();
+        let r_bar: String = std::iter::repeat_n(on_ch, r_fill)
+            .chain(std::iter::repeat_n(off_ch, meter_w - r_fill))
+            .collect();
+        let mut line3 = vec![
+            Span::styled(" L ", Style::default().fg(ink(app, MUTED))),
+            Span::styled(l_bar, Style::default().fg(ink(app, PLAYING))),
+            Span::styled(" R ", Style::default().fg(ink(app, MUTED))),
+            Span::styled(r_bar, Style::default().fg(ink(app, PLAYING))),
+        ];
+        if width >= 54 {
+            line3.push(Span::styled(
+                "  Space Play  n/p Track  Ctrl+P Cmd  Ctrl+M Full",
+                Style::default().fg(ink(app, MUTED)),
+            ));
+        }
+        lines.push(Line::from(line3));
+    }
+
+    // Line 4 (when height >= 4): Status / notice message
+    if area.height >= 4 && !app.message.is_empty() {
+        let msg_color = if app.message.starts_with('!') {
+            ERROR
+        } else {
+            MUTED
+        };
+        lines.push(Line::from(Span::styled(
+            format!(
+                " {}",
+                clip_ellipsis(&safe_text(&app.message), width.saturating_sub(2), app.ascii_mode)
+            ),
+            Style::default().fg(ink(app, msg_color)),
+        )));
+    }
+
+    frame.render_widget(Paragraph::new(lines), area);
 }
 
 fn track_title(app: &App, snapshot: Option<&Snapshot>) -> String {
@@ -1403,6 +1604,8 @@ fn render_timeline_tab(
                 unavailable_status,
                 muted_mask,
                 solo_mask: app.live_mix.solo_mask,
+                channel_mix: &app.live_mix.channels,
+                mute_presets: &app.mute_presets,
                 channel_scopes: scope_frame.map_or(&[], |f| &f.scopes[..f.scopes_len]),
                 channel_telemetry: scope_frame.map_or(&[], |f| &f.telemetry[..f.telemetry_len]),
                 assets: app.timeline.assets.as_deref(),

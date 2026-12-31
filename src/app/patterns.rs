@@ -631,6 +631,7 @@ impl App {
         let channels = metadata.channels;
         let make_req = |order: usize| TrackerRequest {
             order,
+            raw_pattern: None,
             order_start: order,
             order_len: 1,
             first_row: 0,
