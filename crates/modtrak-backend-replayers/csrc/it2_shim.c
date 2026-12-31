@@ -73,6 +73,12 @@ ModtrakIt2State *modtrak_it2_open(const uint8_t *data, size_t len, uint32_t samp
     WAVRender_Flag = false;
     Music_FreeSong();
     Music_Close();
+    extern uint8_t modtrak_it2_ch_mute[64];
+    extern uint8_t modtrak_it2_ins_mute[100];
+    extern uint8_t modtrak_it2_smp_mute[100];
+    memset(modtrak_it2_ch_mute, 0, sizeof(modtrak_it2_ch_mute));
+    memset(modtrak_it2_ins_mute, 0, sizeof(modtrak_it2_ins_mute));
+    memset(modtrak_it2_smp_mute, 0, sizeof(modtrak_it2_smp_mute));
 
     if (!Music_Init((int32_t)sample_rate, 1024, DRIVER_HQ)) {
         return NULL;
@@ -133,6 +139,12 @@ void modtrak_it2_close(ModtrakIt2State *st) {
     WAVRender_Flag = false;
     Music_FreeSong();
     Music_Close();
+    extern uint8_t modtrak_it2_ch_mute[64];
+    extern uint8_t modtrak_it2_ins_mute[100];
+    extern uint8_t modtrak_it2_smp_mute[100];
+    memset(modtrak_it2_ch_mute, 0, sizeof(modtrak_it2_ch_mute));
+    memset(modtrak_it2_ins_mute, 0, sizeof(modtrak_it2_ins_mute));
+    memset(modtrak_it2_smp_mute, 0, sizeof(modtrak_it2_smp_mute));
     if (st) {
         free(st->tick_buf);
         free(st);

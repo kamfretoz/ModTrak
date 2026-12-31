@@ -805,6 +805,15 @@ pub(crate) struct DmgApu {
     phase: [f64; 4],
     wave_idx: usize,
     lfsr: u16,
+    frame_seq_phase: f64,
+    frame_seq_step: u8,
+    active: [bool; 4],
+    len_enabled: [bool; 4],
+    len_counter: [u16; 4],
+    env_vol: [u8; 4],
+    env_add: [bool; 4],
+    env_period: [u8; 4],
+    env_timer: [u8; 4],
     pub(crate) muted: [bool; 4],
 }
 
@@ -821,6 +830,15 @@ impl DmgApu {
             phase: [0.0; 4],
             wave_idx: 0,
             lfsr: 0x7FFF,
+            frame_seq_phase: 0.0,
+            frame_seq_step: 0,
+            active: [false; 4],
+            len_enabled: [false; 4],
+            len_counter: [0; 4],
+            env_vol: [0; 4],
+            env_add: [false; 4],
+            env_period: [0; 4],
+            env_timer: [0; 4],
             muted: [false; 4],
         }
     }
@@ -830,18 +848,125 @@ impl DmgApu {
         self.phase = [0.0; 4];
         self.wave_idx = 0;
         self.lfsr = 0x7FFF;
+        self.frame_seq_phase = 0.0;
+        self.frame_seq_step = 0;
+        self.active = [false; 4];
+        self.len_enabled = [false; 4];
+        self.len_counter = [0; 4];
+        self.env_vol = [0; 4];
+        self.env_add = [false; 4];
+        self.env_period = [0; 4];
+        self.env_timer = [0; 4];
+    }
+
+    fn trigger(&mut self, ch: usize) {
+        if self.len_counter[ch] == 0 {
+            self.len_counter[ch] = if ch == 2 { 256 } else { 64 };
+        }
+        match ch {
+            0 | 1 | 3 => {
+                let env_reg = match ch {
+                    0 => 0x02,
+                    1 => 0x07,
+                    _ => 0x11,
+                };
+                let env = self.regs[env_reg];
+                self.env_vol[ch] = (env >> 4) & 0x0F;
+                self.env_add[ch] = (env & 0x08) != 0;
+                self.env_period[ch] = env & 0x07;
+                self.env_timer[ch] = self.env_period[ch];
+                self.active[ch] = (env & 0xF8) != 0;
+                if ch == 3 {
+                    self.lfsr = 0x7FFF;
+                }
+            }
+            2 => {
+                self.wave_idx = 0;
+                self.active[2] = (self.regs[0x0A] & 0x80) != 0;
+            }
+            _ => {}
+        }
+    }
+
+    fn clock_frame_sequencer(&mut self) {
+        let step = self.frame_seq_step;
+        self.frame_seq_step = (self.frame_seq_step + 1) & 7;
+        // 256 Hz length counters on steps 0, 2, 4, 6
+        if (step & 1) == 0 {
+            for ch in 0..4 {
+                if self.len_enabled[ch] && self.len_counter[ch] > 0 {
+                    self.len_counter[ch] -= 1;
+                    if self.len_counter[ch] == 0 {
+                        self.active[ch] = false;
+                    }
+                }
+            }
+        }
+        // 64 Hz volume envelopes on step 7
+        if step == 7 {
+            for ch in [0usize, 1, 3] {
+                if self.active[ch] && self.env_period[ch] > 0 {
+                    if self.env_timer[ch] > 0 {
+                        self.env_timer[ch] -= 1;
+                    }
+                    if self.env_timer[ch] == 0 {
+                        self.env_timer[ch] = self.env_period[ch];
+                        if self.env_add[ch] {
+                            self.env_vol[ch] = (self.env_vol[ch] + 1).min(15);
+                        } else {
+                            self.env_vol[ch] = self.env_vol[ch].saturating_sub(1);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     pub(crate) fn write(&mut self, reg: u8, val: u8) {
         let idx = usize::from(reg);
-        if idx < self.regs.len() {
-            self.regs[idx] = val;
-            if idx == 0x13 && (val & 0x80) != 0 {
-                self.lfsr = 0x7FFF;
+        if idx >= self.regs.len() {
+            return;
+        }
+        self.regs[idx] = val;
+        match idx {
+            0x01 => self.len_counter[0] = 64 - u16::from(val & 0x3F),
+            0x02 if (val & 0xF8) == 0 => self.active[0] = false,
+            0x04 => {
+                self.len_enabled[0] = (val & 0x40) != 0;
+                if (val & 0x80) != 0 {
+                    self.trigger(0);
+                }
             }
-            if idx == 0x0E && (val & 0x80) != 0 {
-                self.wave_idx = 0;
+            0x06 => self.len_counter[1] = 64 - u16::from(val & 0x3F),
+            0x07 if (val & 0xF8) == 0 => self.active[1] = false,
+            0x09 => {
+                self.len_enabled[1] = (val & 0x40) != 0;
+                if (val & 0x80) != 0 {
+                    self.trigger(1);
+                }
             }
+            0x0A if (val & 0x80) == 0 => self.active[2] = false,
+            0x0B => self.len_counter[2] = 256 - u16::from(val),
+            0x0E => {
+                self.len_enabled[2] = (val & 0x40) != 0;
+                if (val & 0x80) != 0 {
+                    self.trigger(2);
+                }
+            }
+            0x10 => self.len_counter[3] = 64 - u16::from(val & 0x3F),
+            0x11 if (val & 0xF8) == 0 => self.active[3] = false,
+            0x13 => {
+                self.len_enabled[3] = (val & 0x40) != 0;
+                if (val & 0x80) != 0 {
+                    self.trigger(3);
+                }
+            }
+            0x16 if (val & 0x80) == 0 => {
+                self.active = [false; 4];
+                self.env_vol = [0; 4];
+                self.len_counter = [0; 4];
+            }
+            _ => {}
         }
     }
 
@@ -875,21 +1000,24 @@ impl DmgApu {
             return (0.0, 0.0);
         }
         let sr = f64::from(self.sample_rate);
+        self.frame_seq_phase += 512.0 / sr;
+        while self.frame_seq_phase >= 1.0 {
+            self.frame_seq_phase -= 1.0;
+            self.clock_frame_sequencer();
+        }
         let nr51 = self.regs[0x15];
         let mut out_l = 0.0f32;
         let mut out_r = 0.0f32;
 
         // CH1 & CH2 Pulse
-        for (ch, (duty_reg, env_reg, lo_reg, hi_reg)) in [
-            (0x01usize, 0x02usize, 0x03usize, 0x04usize),
-            (0x06, 0x07, 0x08, 0x09),
-        ]
-        .into_iter()
-        .enumerate()
+        for (ch, (duty_reg, lo_reg, hi_reg)) in
+            [(0x01usize, 0x03usize, 0x04usize), (0x06, 0x08, 0x09)]
+                .into_iter()
+                .enumerate()
         {
             let freq = self.pulse_freq(lo_reg, hi_reg);
-            let vol = (self.regs[env_reg] >> 4) & 0x0F;
-            let raw = if self.muted[ch] || vol == 0 || freq <= 0.0 {
+            let vol = self.env_vol[ch];
+            let raw = if self.muted[ch] || !self.active[ch] || vol == 0 || freq <= 0.0 {
                 0.0
             } else {
                 self.phase[ch] = (self.phase[ch] + (f64::from(freq) * 8.0) / sr) % 8.0;
@@ -907,7 +1035,7 @@ impl DmgApu {
         }
 
         // CH3 Wave (32 x 4-bit samples at 0xFF30..0xFF3F => regs[0x20..0x30])
-        let wave_on = (self.regs[0x0A] & 0x80) != 0;
+        let wave_on = self.active[2] && (self.regs[0x0A] & 0x80) != 0;
         let wave_freq = self.wave_freq();
         let wave_shift = match (self.regs[0x0C] >> 5) & 0x03 {
             0 => 4,
@@ -942,12 +1070,12 @@ impl DmgApu {
         }
 
         // CH4 Noise LFSR
-        let n_vol = (self.regs[0x11] >> 4) & 0x0F;
+        let n_vol = self.env_vol[3];
         let nr43 = self.regs[0x12];
         let div = f64::from((nr43 & 0x07).max(1)) * 0.5;
         let shift = (nr43 >> 4) & 0x0F;
         let n_freq = f64::from(self.clock_hz) / (8.0 * div * 2.0_f64.powi(i32::from(shift) + 1));
-        let n_raw = if self.muted[3] || n_vol == 0 {
+        let n_raw = if self.muted[3] || !self.active[3] || n_vol == 0 {
             0.0
         } else {
             self.phase[3] += n_freq / sr;
@@ -1244,16 +1372,22 @@ pub struct VgmChipBackend {
     psg: Option<Sn76489Psg>,
     ym2151: Option<YmfmYm2151Chip>,
     ym2151_regs: [u8; 256],
+    ym2151_muted: [bool; 8],
     ym2608: Option<YmfmYm2608Chip>,
     ym2608_regs: [[u8; 256]; 2],
+    ym2608_muted: [bool; 9],
     ym2610: Option<YmfmYm2610Chip>,
     ym2610_regs: Box<[[u8; 256]; 2]>,
+    ym2610_muted: [bool; 9],
     ym2203: Option<YmfmYm2203Chip>,
     ym2203_regs: [u8; 256],
+    ym2203_muted: [bool; 6],
     ym3812: Option<YmfmYm3812Chip>,
     ym3812_regs: [u8; 256],
+    ym3812_muted: [bool; 9],
     ymf262: Option<YmfmOpl3Chip>,
     ymf262_regs: Box<[[u8; 256]; 2]>,
+    ymf262_muted: [bool; 18],
     dmg: Option<DmgApu>,
     dmg_scratch: [f32; 4],
     data_banks: [Vec<u8>; 4],
@@ -1442,16 +1576,22 @@ impl VgmChipBackend {
             psg,
             ym2151,
             ym2151_regs: [0; 256],
+            ym2151_muted: [false; 8],
             ym2608,
             ym2608_regs: [[0; 256]; 2],
+            ym2608_muted: [false; 9],
             ym2610,
             ym2610_regs: Box::new([[0; 256]; 2]),
+            ym2610_muted: [false; 9],
             ym2203,
             ym2203_regs: [0; 256],
+            ym2203_muted: [false; 6],
             ym3812,
             ym3812_regs: [0; 256],
+            ym3812_muted: [false; 9],
             ymf262,
             ymf262_regs: Box::new([[0; 256]; 2]),
+            ymf262_muted: [false; 18],
             dmg,
             dmg_scratch: [0.0; 4],
             data_banks: std::array::from_fn(|_| Vec::new()),
@@ -1667,7 +1807,13 @@ impl VgmChipBackend {
                     {
                         self.ym2151_regs[usize::from(reg)] = val;
                         if let Some(opm) = &mut self.ym2151 {
-                            opm.write(reg, val);
+                            let wval = if reg == 0x08 && self.ym2151_muted[usize::from(val & 0x07)]
+                            {
+                                val & 0x07
+                            } else {
+                                val
+                            };
+                            opm.write(reg, wval);
                         }
                     }
                     self.cursor = self.cursor.saturating_add(2);
@@ -1678,7 +1824,18 @@ impl VgmChipBackend {
                     {
                         self.ym2203_regs[usize::from(reg)] = val;
                         if let Some(opn) = &mut self.ym2203 {
-                            opn.write(reg, val);
+                            let mut wval = val;
+                            if reg == 0x28 {
+                                let ch = usize::from(val & 0x03);
+                                if ch < 3 && self.ym2203_muted[ch] {
+                                    wval &= 0x0F;
+                                }
+                            } else if (0x08..=0x0A).contains(&reg)
+                                && self.ym2203_muted[3 + usize::from(reg - 0x08)]
+                            {
+                                wval = 0;
+                            }
+                            opn.write(reg, wval);
                         }
                     }
                     self.cursor = self.cursor.saturating_add(2);
@@ -1690,7 +1847,26 @@ impl VgmChipBackend {
                     {
                         self.ym2608_regs[port][usize::from(reg)] = val;
                         if let Some(opna) = &mut self.ym2608 {
-                            opna.write(port as u8, reg, val);
+                            let mut wval = val;
+                            if port == 0 && reg == 0x28 {
+                                let code = val & 0x07;
+                                let ch = if code < 3 {
+                                    Some(usize::from(code))
+                                } else if (4..=6).contains(&code) {
+                                    Some(usize::from(code - 1))
+                                } else {
+                                    None
+                                };
+                                if ch.is_some_and(|c| self.ym2608_muted[c]) {
+                                    wval &= 0x0F;
+                                }
+                            } else if port == 0
+                                && (0x08..=0x0A).contains(&reg)
+                                && self.ym2608_muted[6 + usize::from(reg - 0x08)]
+                            {
+                                wval = 0;
+                            }
+                            opna.write(port as u8, reg, wval);
                         }
                     }
                     self.cursor = self.cursor.saturating_add(2);
@@ -1702,7 +1878,35 @@ impl VgmChipBackend {
                     {
                         self.ym2610_regs[port][usize::from(reg)] = val;
                         if let Some(opnb) = &mut self.ym2610 {
-                            opnb.write(port as u8, reg, val);
+                            let fm_count = if opnb.is_b { 6 } else { 4 };
+                            let mut wval = val;
+                            if port == 0 && reg == 0x28 {
+                                let code = val & 0x07;
+                                let ch = if opnb.is_b {
+                                    match code {
+                                        0..=2 => Some(usize::from(code)),
+                                        4..=6 => Some(usize::from(code - 1)),
+                                        _ => None,
+                                    }
+                                } else {
+                                    match code {
+                                        1 => Some(0),
+                                        2 => Some(1),
+                                        5 => Some(2),
+                                        6 => Some(3),
+                                        _ => None,
+                                    }
+                                };
+                                if ch.is_some_and(|c| self.ym2610_muted[c]) {
+                                    wval &= 0x0F;
+                                }
+                            } else if port == 0
+                                && (0x08..=0x0A).contains(&reg)
+                                && self.ym2610_muted[fm_count + usize::from(reg - 0x08)]
+                            {
+                                wval = 0;
+                            }
+                            opnb.write(port as u8, reg, wval);
                         }
                     }
                     self.cursor = self.cursor.saturating_add(2);
@@ -1713,7 +1917,13 @@ impl VgmChipBackend {
                     {
                         self.ym3812_regs[usize::from(reg)] = val;
                         if let Some(opl2) = &mut self.ym3812 {
-                            opl2.write(reg, val);
+                            let mut wval = val;
+                            if (0xB0..=0xB8).contains(&reg)
+                                && self.ym3812_muted[usize::from(reg - 0xB0)]
+                            {
+                                wval &= !0x20;
+                            }
+                            opl2.write(reg, wval);
                         }
                     }
                     self.cursor = self.cursor.saturating_add(2);
@@ -1725,9 +1935,15 @@ impl VgmChipBackend {
                     {
                         self.ymf262_regs[port][usize::from(reg)] = val;
                         if let Some(opl3) = &mut self.ymf262 {
+                            let mut wval = val;
+                            if (0xB0..=0xB8).contains(&reg)
+                                && self.ymf262_muted[port * 9 + usize::from(reg - 0xB0)]
+                            {
+                                wval &= !0x20;
+                            }
                             opl3.write_register_buffered(
                                 (u16::from(port as u8) << 8) | u16::from(reg),
-                                val,
+                                wval,
                             );
                         }
                     }
@@ -2148,11 +2364,113 @@ impl ChipBackend for VgmChipBackend {
             }
             offset += 4;
         }
-        if self.ym2151.is_some() {
+        if let Some(opm) = &mut self.ym2151 {
+            if voice < offset + 8 {
+                let ch = voice - offset;
+                self.ym2151_muted[ch] = muted;
+                if muted {
+                    opm.write(0x08, ch as u8);
+                }
+                return;
+            }
             offset += 8;
         }
-        if self.ym2608.is_some() {
+        if let Some(opna) = &mut self.ym2608 {
+            if voice < offset + 9 {
+                let ch = voice - offset;
+                self.ym2608_muted[ch] = muted;
+                if ch < 6 {
+                    if muted {
+                        let code = if ch < 3 { ch as u8 } else { (ch + 1) as u8 };
+                        opna.write(0, 0x28, code);
+                    }
+                } else {
+                    let ssg = ch - 6;
+                    let val = if muted {
+                        0
+                    } else {
+                        self.ym2608_regs[0][0x08 + ssg]
+                    };
+                    opna.write(0, 0x08 + ssg as u8, val);
+                }
+                return;
+            }
             offset += 9;
+        }
+        if let Some(opnb) = &mut self.ym2610 {
+            let fm_count = if opnb.is_b { 6 } else { 4 };
+            let count = fm_count + 3;
+            if voice < offset + count {
+                let ch = voice - offset;
+                self.ym2610_muted[ch] = muted;
+                if ch < fm_count {
+                    if muted {
+                        let code = if opnb.is_b {
+                            if ch < 3 { ch as u8 } else { (ch + 1) as u8 }
+                        } else {
+                            [1u8, 2, 5, 6][ch]
+                        };
+                        opnb.write(0, 0x28, code);
+                    }
+                } else {
+                    let ssg = ch - fm_count;
+                    let val = if muted {
+                        0
+                    } else {
+                        self.ym2610_regs[0][0x08 + ssg]
+                    };
+                    opnb.write(0, 0x08 + ssg as u8, val);
+                }
+                return;
+            }
+            offset += count;
+        }
+        if let Some(opn) = &mut self.ym2203 {
+            if voice < offset + 6 {
+                let ch = voice - offset;
+                self.ym2203_muted[ch] = muted;
+                if ch < 3 {
+                    if muted {
+                        opn.write(0x28, ch as u8);
+                    }
+                } else {
+                    let ssg = ch - 3;
+                    let val = if muted {
+                        0
+                    } else {
+                        self.ym2203_regs[0x08 + ssg]
+                    };
+                    opn.write(0x08 + ssg as u8, val);
+                }
+                return;
+            }
+            offset += 6;
+        }
+        if let Some(opl2) = &mut self.ym3812 {
+            if voice < offset + 9 {
+                let ch = voice - offset;
+                self.ym3812_muted[ch] = muted;
+                if muted {
+                    let val = self.ym3812_regs[0xB0 + ch] & !0x20;
+                    opl2.write(0xB0 + ch as u8, val);
+                }
+                return;
+            }
+            offset += 9;
+        }
+        if let Some(opl3) = &mut self.ymf262 {
+            if voice < offset + 18 {
+                let ch = voice - offset;
+                self.ymf262_muted[ch] = muted;
+                if muted {
+                    let port = ch / 9;
+                    let c = ch % 9;
+                    let val = self.ymf262_regs[port][0xB0 + c] & !0x20;
+                    opl3.write_register_buffered(((port as u16) << 8) | (0xB0 + c as u16), val);
+                }
+                return;
+            }
+            offset += 18;
         }
         if let Some(dmg) = &mut self.dmg
             && voice >= offset
@@ -2722,5 +3040,50 @@ impl ChipBackend for VgmChipBackend {
             dst.copy_from_slice(src);
         }
         count
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dmg_rms(apu: &mut DmgApu, frames: usize) -> f32 {
+        let mut ch = [0.0f32; 4];
+        let mut energy = 0.0f64;
+        for _ in 0..frames {
+            let (l, r) = apu.step_sample(&mut ch);
+            energy += f64::from(l) * f64::from(l) + f64::from(r) * f64::from(r);
+        }
+        (energy / (2.0 * frames.max(1) as f64)).sqrt() as f32
+    }
+
+    #[test]
+    fn dmg_apu_envelope_decays_to_silence() {
+        let mut apu = DmgApu::new(DEFAULT_DMG_CLOCK, 48_000);
+        apu.write(0x16, 0x80); // NR52 sound on
+        apu.write(0x15, 0xFF); // NR51 route all
+        apu.write(0x01, 0x80); // NR11 50% duty
+        apu.write(0x02, 0xF1); // NR12 vol=15, dec, period=1 (~0.23s decay)
+        apu.write(0x03, 0x00); // NR13 freq lo
+        apu.write(0x04, 0x86); // NR14 trigger, freq hi
+
+        assert!(dmg_rms(&mut apu, 2_400) > 0.05);
+        let _ = dmg_rms(&mut apu, 24_000);
+        assert!(dmg_rms(&mut apu, 2_400) < 0.001);
+    }
+
+    #[test]
+    fn dmg_apu_length_counter_shuts_off_channel() {
+        let mut apu = DmgApu::new(DEFAULT_DMG_CLOCK, 48_000);
+        apu.write(0x16, 0x80);
+        apu.write(0x15, 0xFF);
+        apu.write(0x01, 0x80 | 56); // length = 64 - 56 = 8 ticks (1/32s)
+        apu.write(0x02, 0xF0); // constant vol=15, no envelope decay
+        apu.write(0x03, 0x00);
+        apu.write(0x04, 0xC6); // trigger + length enable
+
+        assert!(dmg_rms(&mut apu, 400) > 0.05);
+        let _ = dmg_rms(&mut apu, 4_800);
+        assert!(dmg_rms(&mut apu, 1_200) < 0.001);
     }
 }

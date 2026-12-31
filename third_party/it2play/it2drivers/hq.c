@@ -306,7 +306,7 @@ static void HQ_MixSamples(void)
 			const uint8_t host_ch = sc->HostChnNum & 0x3F;
 			const bool user_muted = (modtrak_it2_ch_mute[host_ch] != 0)
 				|| ((Song.Header.Flags & ITF_INSTR_MODE)
-					? (sc->Ins < 100 && modtrak_it2_ins_mute[sc->Ins] != 0)
+					? (sc->Ins > 0 && sc->Ins <= 100 && modtrak_it2_ins_mute[sc->Ins - 1] != 0)
 					: (sc->Smp < 100 && modtrak_it2_smp_mute[sc->Smp] != 0));
 
 			if ((sc->Flags & SF_CHN_MUTED) || user_muted)

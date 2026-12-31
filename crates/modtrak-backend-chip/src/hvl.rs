@@ -486,7 +486,10 @@ impl HvlChipBackend {
                         }
                     }
                     3 => {
-                        if inst.s_frames > 0 {
+                        if inst.s_frames == 0 || voice.env_counter >= u16::from(inst.s_frames) {
+                            voice.env_stage = 4;
+                            voice.env_counter = 0;
+                        } else {
                             voice.env_counter += 1;
                             if voice.env_counter >= u16::from(inst.s_frames) {
                                 voice.env_stage = 4;

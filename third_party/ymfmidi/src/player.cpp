@@ -184,6 +184,19 @@ void OPLPlayer::generate(float *data, unsigned numSamples)
 				m_samplesLeft--;
 		}
 	}
+
+	// MODTRAK_PATCH: In real-time mode (no Sequence loaded), updateMIDI() never runs the
+	// sequence loop that ages voices and clears justChanged. Do that once samples are generated
+	// so midiNoteOff() and voice stealing work as documented in OPLVoice::justChanged.
+	if (!m_sequence && numSamples > 0)
+	{
+		for (auto& voice : m_voices)
+		{
+			if (voice.duration < UINT_MAX - 1)
+				voice.duration++;
+			voice.justChanged = false;
+		}
+	}
 }
 
 // ----------------------------------------------------------------------------
@@ -216,6 +229,17 @@ void OPLPlayer::generate(int16_t *data, unsigned numSamples)
 			m_samplePos -= 1.0;
 			if (m_samplesLeft)
 				m_samplesLeft--;
+		}
+	}
+
+	// MODTRAK_PATCH: Match real-time voice aging in the int16 generate overload.
+	if (!m_sequence && numSamples > 0)
+	{
+		for (auto& voice : m_voices)
+		{
+			if (voice.duration < UINT_MAX - 1)
+				voice.duration++;
+			voice.justChanged = false;
 		}
 	}
 }
@@ -505,6 +529,19 @@ void OPLPlayer::reset()
 		m_sequence->reset();
 	m_samplesLeft = 0;
 	m_timePassed = 0;
+
+	// MODTRAK_PATCH: Clear resampler, FIFO, and DC-blocking highpass state on reset
+	// so instant seeks start cleanly without a decaying thump from prior audio.
+	for (auto& fifo : m_sampleFIFO)
+		while (!fifo.empty())
+			fifo.pop();
+	m_samplePos = 0.0;
+	m_output.data[0] = m_output.data[1] = 0;
+	m_lastOut[0] = m_lastOut[1] = 0;
+	m_hpLastIn[0] = m_hpLastIn[1] = 0;
+	m_hpLastOut[0] = m_hpLastOut[1] = 0;
+	m_hpLastInF[0] = m_hpLastInF[1] = 0.0f;
+	m_hpLastOutF[0] = m_hpLastOutF[1] = 0.0f;
 }
 
 // ----------------------------------------------------------------------------
@@ -923,12 +960,14 @@ void OPLPlayer::midiNoteOn(uint8_t channel, uint8_t note, uint8_t velocity)
 	note &= 0x7f;
 	velocity &= 0x7f;
 
+	// MODTRAK_PATCH: Handle velocity-0 NoteOn (MIDI running-status NoteOff) before same-tick
+	// NoteOn deduplication so it can release a note triggered earlier on the same frame.
+	if (!velocity)
+		return midiNoteOff(channel, note);
+
 	// if we just now turned this same note on, don't do it again
 	if (findVoice(channel, note, true))
 		return;
-	
-	if (!velocity)
-		return midiNoteOff(channel, note);
 	
 //	printf("midiNoteOn: chn %u, note %u\n", channel, note);
 	const OPLPatch *newPatch = findPatch(channel, note);
@@ -976,12 +1015,26 @@ void OPLPlayer::midiNoteOff(uint8_t channel, uint8_t note)
 	
 //	printf("midiNoteOff: chn %u, note %u\n", channel, note);
 	OPLVoice *voice;
+	bool found = false;
 	while ((voice = findVoice(channel, note)) != nullptr)
 	{
 		voice->justChanged = voice->on;
 		voice->on = false;
+		found = true;
 
 		write(voice->chip, REG_VOICE_FREQH + voice->num, voice->freq >> 8);
+	}
+	// MODTRAK_PATCH: If no earlier voice matched, release same-frame NoteOn voices (e.g.
+	// zero-duration notes or seek sustained-note retriggers) so they cannot stick on forever.
+	if (!found)
+	{
+		while ((voice = findVoice(channel, note, true)) != nullptr)
+		{
+			voice->justChanged = voice->on;
+			voice->on = false;
+
+			write(voice->chip, REG_VOICE_FREQH + voice->num, voice->freq >> 8);
+		}
 	}
 }
 
@@ -1059,6 +1112,28 @@ void OPLPlayer::midiControlChange(uint8_t channel, uint8_t control, uint8_t valu
 	case 101:
 		ch.rpn &= 0x7f;
 		ch.rpn |= (value << 7);
+		break;
+
+	// MODTRAK_PATCH: Handle All Sound Off (CC 120) and All Notes Off (CC 123) across all
+	// voices on this channel regardless of justChanged.
+	case 120:
+		for (auto& voice : m_voices)
+		{
+			if (voice.channel == &ch)
+				silenceVoice(voice);
+		}
+		break;
+
+	case 123:
+		for (auto& voice : m_voices)
+		{
+			if (voice.on && voice.channel == &ch)
+			{
+				voice.justChanged = true;
+				voice.on = false;
+				write(voice.chip, REG_VOICE_FREQH + voice.num, voice.freq >> 8);
+			}
+		}
 		break;
 	
 	}

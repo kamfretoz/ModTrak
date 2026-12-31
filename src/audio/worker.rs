@@ -502,10 +502,12 @@ struct WorkerState {
     scope_writer: TripleWriter<TrackerScopeBuf>,
     last_trigger_pos: Option<(i32, i32)>,
     last_cmd_seq: u64,
+    audition_voices: Vec<(u8, i32)>,
 }
 
 impl WorkerState {
     fn retire_decoder(&mut self) {
+        self.audition_voices.clear();
         #[cfg(feature = "backend-soundfont")]
         {
             let key = self.active_bank_key.take();
@@ -833,6 +835,9 @@ impl WorkerState {
             Replacement::Stop => {
                 match self.decoder.as_mut() {
                     Some(Decoder::Tracker(d)) => {
+                        for (_, voice) in self.audition_voices.drain(..) {
+                            d.stop_audition(voice);
+                        }
                         let _ = d.seek(0.0);
                     }
                     Some(Decoder::Midi(d)) => d.reset(),
@@ -931,22 +936,55 @@ impl WorkerState {
                     Some(Decoder::Midi(d)) => d.process_live_message(msg),
                     Some(Decoder::Tracker(d)) => {
                         if msg.command == 0x90 && msg.data2 > 0 {
+                            self.audition_voices.retain(|&(note, voice)| {
+                                if note == msg.data1 {
+                                    d.stop_audition(voice);
+                                    false
+                                } else {
+                                    true
+                                }
+                            });
                             let vel = f32::from(msg.data2) / 127.0;
-                            let _ = d.audition_note(tracker_instrument, msg.data1, vel);
+                            if let Some(voice) =
+                                d.audition_note(tracker_instrument, msg.data1, vel)
+                            {
+                                self.audition_voices.push((msg.data1, voice));
+                            }
+                        } else if msg.command == 0x80 || (msg.command == 0x90 && msg.data2 == 0) {
+                            self.audition_voices.retain(|&(note, voice)| {
+                                if note == msg.data1 {
+                                    d.stop_audition(voice);
+                                    false
+                                } else {
+                                    true
+                                }
+                            });
+                        } else if msg.command == 0xB0 && matches!(msg.data1, 120 | 123) {
+                            for (_, voice) in self.audition_voices.drain(..) {
+                                d.stop_audition(voice);
+                            }
                         }
                     }
                     Some(Decoder::Chip(_)) | None => {}
                 },
-                Ok(Command::AllNotesOff) => {
-                    if let Some(Decoder::Midi(d)) = self.decoder.as_mut() {
-                        d.all_notes_off();
+                Ok(Command::AllNotesOff) => match self.decoder.as_mut() {
+                    Some(Decoder::Midi(d)) => d.all_notes_off(),
+                    Some(Decoder::Tracker(d)) => {
+                        for (_, voice) in self.audition_voices.drain(..) {
+                            d.stop_audition(voice);
+                        }
                     }
-                }
-                Ok(Command::MidiPanic) => {
-                    if let Some(Decoder::Midi(d)) = self.decoder.as_mut() {
-                        d.panic();
+                    Some(Decoder::Chip(_)) | None => {}
+                },
+                Ok(Command::MidiPanic) => match self.decoder.as_mut() {
+                    Some(Decoder::Midi(d)) => d.panic(),
+                    Some(Decoder::Tracker(d)) => {
+                        for (_, voice) in self.audition_voices.drain(..) {
+                            d.stop_audition(voice);
+                        }
                     }
-                }
+                    Some(Decoder::Chip(_)) | None => {}
+                },
                 Ok(Command::SetExtraBanks(banks)) => {
                     self.extra_banks = banks;
                 }
@@ -1274,6 +1312,7 @@ pub fn run(
         scope_writer,
         last_trigger_pos: None,
         last_cmd_seq: 0,
+        audition_voices: Vec::new(),
     };
     let mut left = [0.0; CHUNK_FRAMES];
     let mut right = [0.0; CHUNK_FRAMES];

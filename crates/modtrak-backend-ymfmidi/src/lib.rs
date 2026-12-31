@@ -36,7 +36,7 @@ unsafe extern "C" {
         patch_len: usize,
     ) -> *mut ModtrakYmfMidi;
     fn modtrak_ymfmidi_destroy(dev: *mut ModtrakYmfMidi);
-    fn modtrak_ymfmidi_reset(dev: *mut ModtrakYmfMidi, patch_data: *const u8, patch_len: usize);
+    fn modtrak_ymfmidi_reset(dev: *mut ModtrakYmfMidi);
     fn modtrak_ymfmidi_rt_note_on(dev: *mut ModtrakYmfMidi, ch: u8, note: u8, vel: u8);
     fn modtrak_ymfmidi_rt_note_off(dev: *mut ModtrakYmfMidi, ch: u8, note: u8);
     fn modtrak_ymfmidi_rt_note_aftertouch(dev: *mut ModtrakYmfMidi, ch: u8, note: u8, val: u8);
@@ -72,7 +72,6 @@ fn bank_bytes(bank_id: u16) -> &'static [u8] {
 /// Construct, use, and drop on the same playback worker thread.
 pub struct YmfMidiBackend {
     ptr: NonNull<ModtrakYmfMidi>,
-    config: YmfMidiConfig,
     _owner_thread: PhantomData<Rc<()>>,
 }
 
@@ -90,7 +89,6 @@ impl YmfMidiBackend {
         })?;
         Ok(Self {
             ptr,
-            config,
             _owner_thread: PhantomData,
         })
     }
@@ -159,9 +157,8 @@ impl MidiSynth for YmfMidiBackend {
     }
 
     fn reset(&mut self) -> Result<(), MidiSynthError> {
-        let bank = bank_bytes(self.config.bank_id);
-        // SAFETY: `self.ptr` is exclusively owned and `bank` is static.
-        unsafe { modtrak_ymfmidi_reset(self.ptr.as_ptr(), bank.as_ptr(), bank.len()) };
+        // SAFETY: `self.ptr` is exclusively owned and live; `OPLPlayer::reset()` retains loaded patches.
+        unsafe { modtrak_ymfmidi_reset(self.ptr.as_ptr()) };
         Ok(())
     }
 
@@ -171,5 +168,215 @@ impl MidiSynth for YmfMidiBackend {
             // SAFETY: `dev` is exclusively owned and live; CC 123 turns off all notes on `ch`.
             unsafe { modtrak_ymfmidi_rt_controller(dev, ch, 123, 0) };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RATE: u32 = 48_000;
+
+    fn render_rms(synth: &mut YmfMidiBackend, frames: usize) -> f32 {
+        let mut left = vec![0.0_f32; frames];
+        let mut right = vec![0.0_f32; frames];
+        synth.render(&mut left, &mut right);
+        let energy: f64 = left
+            .iter()
+            .zip(&right)
+            .map(|(&l, &r)| f64::from(l) * f64::from(l) + f64::from(r) * f64::from(r))
+            .sum();
+        (energy / (2.0 * frames.max(1) as f64)).sqrt() as f32
+    }
+
+    fn msg(channel: u8, command: u8, data1: u8, data2: u8) -> MidiMessageData {
+        MidiMessageData {
+            channel,
+            command,
+            data1,
+            data2,
+        }
+    }
+
+    #[test]
+    fn note_off_and_vel_zero_release_and_allow_retrigger() -> Result<(), MidiSynthError> {
+        for patch in [19_u8, 90_u8] {
+            let mut synth = YmfMidiBackend::new(YmfMidiConfig::default(), RATE)?;
+            synth.process_message(msg(0, 0xC0, patch, 0));
+
+            // Play, release via NoteOff, verify silence.
+            synth.process_message(msg(0, 0x90, 60, 100));
+            let active_rms = render_rms(&mut synth, 12_000);
+            assert!(
+                active_rms > 0.02,
+                "patch {patch}: expected audible note, got RMS {active_rms}"
+            );
+
+            synth.process_message(msg(0, 0x80, 60, 0));
+            let _ = render_rms(&mut synth, 96_000);
+            let tail_rms = render_rms(&mut synth, 12_000);
+            assert!(
+                tail_rms < 0.005,
+                "patch {patch}: note stayed stuck after NoteOff (tail RMS {tail_rms})"
+            );
+
+            // Retrigger the exact same note, then release via NoteOn vel=0.
+            synth.process_message(msg(0, 0x90, 60, 100));
+            let retriggered_rms = render_rms(&mut synth, 12_000);
+            assert!(
+                retriggered_rms > 0.02,
+                "patch {patch}: failed to retrigger same note (RMS {retriggered_rms})"
+            );
+
+            synth.process_message(msg(0, 0x90, 60, 0));
+            let _ = render_rms(&mut synth, 96_000);
+            let tail2_rms = render_rms(&mut synth, 12_000);
+            assert!(
+                tail2_rms < 0.005,
+                "patch {patch}: note stayed stuck after NoteOn vel=0 (tail RMS {tail2_rms})"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cc123_and_cc120_release_even_before_rendering() -> Result<(), MidiSynthError> {
+        let mut synth = YmfMidiBackend::new(YmfMidiConfig::default(), RATE)?;
+        synth.process_message(msg(0, 0xC0, 19, 0));
+        synth.process_message(msg(0, 0x90, 60, 100));
+        synth.process_message(msg(0, 0xB0, 123, 0));
+        let _ = render_rms(&mut synth, 96_000);
+        let tail_rms = render_rms(&mut synth, 12_000);
+        assert!(
+            tail_rms < 0.005,
+            "CC 123 failed to release same-frame NoteOn (tail RMS {tail_rms})"
+        );
+
+        synth.process_message(msg(0, 0x90, 64, 100));
+        let active_rms = render_rms(&mut synth, 4_800);
+        assert!(active_rms > 0.02);
+        synth.process_message(msg(0, 0xB0, 120, 0));
+        let _ = render_rms(&mut synth, 4_800);
+        let cut_rms = render_rms(&mut synth, 4_800);
+        assert!(
+            cut_rms < 0.005,
+            "CC 120 failed to silence active note immediately (RMS {cut_rms})"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn same_frame_note_on_then_note_off_without_prior_voice_does_not_stick()
+    -> Result<(), MidiSynthError> {
+        let mut synth = YmfMidiBackend::new(YmfMidiConfig::default(), RATE)?;
+        synth.process_message(msg(0, 0xC0, 19, 0));
+        synth.process_message(msg(0, 0x90, 60, 100));
+        synth.process_message(msg(0, 0x80, 60, 0));
+        let _ = render_rms(&mut synth, 96_000);
+        let tail_rms = render_rms(&mut synth, 12_000);
+        assert!(
+            tail_rms < 0.005,
+            "same-frame NoteOn+NoteOff stayed stuck (tail RMS {tail_rms})"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn same_frame_overlap_note_on_before_note_off_keeps_new_note() -> Result<(), MidiSynthError> {
+        let mut synth = YmfMidiBackend::new(YmfMidiConfig::default(), RATE)?;
+        synth.process_message(msg(0, 0xC0, 19, 0));
+        synth.process_message(msg(0, 0x90, 60, 100));
+        let _ = render_rms(&mut synth, 4_800);
+
+        // Retrigger on same frame before previous note's NoteOff arrives.
+        synth.process_message(msg(0, 0x90, 60, 100));
+        synth.process_message(msg(0, 0x80, 60, 0));
+        let held_rms = render_rms(&mut synth, 24_000);
+        assert!(
+            held_rms > 0.02,
+            "same-frame overlap killed the new note (RMS {held_rms})"
+        );
+
+        synth.process_message(msg(0, 0x80, 60, 0));
+        let _ = render_rms(&mut synth, 96_000);
+        let tail_rms = render_rms(&mut synth, 12_000);
+        assert!(
+            tail_rms < 0.005,
+            "retriggered note stayed stuck after final NoteOff (tail RMS {tail_rms})"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn voices_remain_reusable_after_exceeding_chip_polyphony() -> Result<(), MidiSynthError> {
+        let mut synth = YmfMidiBackend::new(YmfMidiConfig::default(), RATE)?;
+        synth.process_message(msg(0, 0xC0, 19, 0));
+        for i in 0_u8..100 {
+            let note = 36 + (i % 48);
+            synth.process_message(msg(0, 0x90, note, 100));
+            let _ = render_rms(&mut synth, 240);
+            synth.process_message(msg(0, 0x80, note, 0));
+            let _ = render_rms(&mut synth, 240);
+        }
+        let _ = render_rms(&mut synth, 96_000);
+        let quiet_rms = render_rms(&mut synth, 12_000);
+        assert!(
+            quiet_rms < 0.005,
+            "stuck voices left ringing after 100 notes (RMS {quiet_rms})"
+        );
+
+        synth.process_message(msg(0, 0x90, 64, 100));
+        let new_note_rms = render_rms(&mut synth, 12_000);
+        assert!(
+            new_note_rms > 0.02,
+            "could not allocate voice after 100 notes (RMS {new_note_rms})"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn simultaneous_polyphony_steals_oldest_and_releases_cleanly() -> Result<(), MidiSynthError> {
+        let mut synth = YmfMidiBackend::new(YmfMidiConfig::default(), RATE)?;
+        for ch in 0_u8..4 {
+            synth.process_message(msg(ch, 0xC0, 19, 0));
+        }
+        // Hold 80 simultaneous notes (exceeding 4 * 18 = 72 OPL3 voices), advancing between onsets.
+        for i in 0_u8..80 {
+            let ch = i / 20;
+            let note = 40 + (i % 20);
+            synth.process_message(msg(ch, 0x90, note, 100));
+            let _ = render_rms(&mut synth, 64);
+        }
+        let held_rms = render_rms(&mut synth, 4_800);
+        assert!(held_rms > 0.05);
+
+        for i in 0_u8..80 {
+            let ch = i / 20;
+            let note = 40 + (i % 20);
+            synth.process_message(msg(ch, 0x80, note, 0));
+        }
+        let _ = render_rms(&mut synth, 96_000);
+        let tail_rms = render_rms(&mut synth, 12_000);
+        assert!(
+            tail_rms < 0.005,
+            "stolen/held voices stayed stuck after NoteOff (RMS {tail_rms})"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn reset_clears_voices_and_retains_loaded_patches() -> Result<(), MidiSynthError> {
+        let mut synth = YmfMidiBackend::new(YmfMidiConfig::default(), RATE)?;
+        synth.process_message(msg(0, 0xC0, 19, 0));
+        synth.process_message(msg(0, 0x90, 60, 100));
+        assert!(render_rms(&mut synth, 4_800) > 0.02);
+
+        synth.reset()?;
+        assert!(render_rms(&mut synth, 4_800) < 0.001);
+
+        synth.process_message(msg(0, 0xC0, 19, 0));
+        synth.process_message(msg(0, 0x90, 60, 100));
+        assert!(render_rms(&mut synth, 4_800) > 0.02);
+        Ok(())
     }
 }

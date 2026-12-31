@@ -85,6 +85,10 @@ ModtrakFt2State *modtrak_ft2_open(const uint8_t *data, size_t len, uint32_t samp
     stopPlaying();
     mix_Free();
     freeMusic();
+    extern uint8_t modtrak_ft2_ch_mute[32];
+    extern uint8_t modtrak_ft2_ins_mute[129];
+    memset(modtrak_ft2_ch_mute, 0, sizeof(modtrak_ft2_ch_mute));
+    memset(modtrak_ft2_ins_mute, 0, sizeof(modtrak_ft2_ins_mute));
 
     if (!initMusic((int32_t)sample_rate, 1024, true, true)) {
         return NULL;

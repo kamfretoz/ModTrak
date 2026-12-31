@@ -316,11 +316,14 @@ int modtrak_xmp_set_tempo_factor(ModtrakXmpState *st, double factor) {
     return xmp_set_tempo_factor(st->ctx, 1.0 / factor);
 }
 
+extern void libxmp_modtrak_reset_voices(xmp_context opaque);
+
 int modtrak_xmp_seek_order_row(ModtrakXmpState *st, int order, int row) {
     if (!st || !st->ctx || order < 0 || row < 0) return -1;
     int pos_rc = xmp_set_position(st->ctx, order);
     if (pos_rc < -1 || (pos_rc == -1 && order != 0)) return -1;
     if (row > 0 && xmp_set_row(st->ctx, row) < 0) return -1;
+    libxmp_modtrak_reset_voices(st->ctx);
     xmp_play_buffer(st->ctx, NULL, 0, 0);
     xmp_get_frame_info(st->ctx, &st->frame_info);
     return st->frame_info.time >= 0 ? st->frame_info.time : 0;

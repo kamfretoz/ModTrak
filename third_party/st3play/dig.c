@@ -151,6 +151,10 @@ void shutupsounds(void)
 	if (audio.soundcardtype == SOUNDCARD_GUS)
 		gcmd_inittables();
 
+	/* MODTRAK_PATCH: silence active OPL2 AdLib voices on seek/stop */
+	if (song.adlibused)
+		initadlib();
+
 	unlockMixer();
 }
 

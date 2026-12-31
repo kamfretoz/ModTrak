@@ -81,6 +81,10 @@ ModtrakSt3State *modtrak_st3_open(const uint8_t *data, size_t len, uint32_t samp
     renderToWavFlag = true;
     WAVRender_Flag = false;
     closeMusic();
+    extern uint8_t modtrak_st3_ch_mute[32];
+    extern uint8_t modtrak_st3_ins_mute[100];
+    memset(modtrak_st3_ch_mute, 0, sizeof(modtrak_st3_ch_mute));
+    memset(modtrak_st3_ins_mute, 0, sizeof(modtrak_st3_ins_mute));
 
     if (!initMusic((int32_t)sample_rate, 1024)) {
         return NULL;

@@ -1145,7 +1145,7 @@ impl<E: EngineFfi> TrackerBackend for ReplayerDecoder<E> {
             let prev_muted = prev
                 .and_then(|p| p.muted_instruments.get(idx).copied())
                 .unwrap_or(false);
-            if muted != prev_muted {
+            if prev.is_none() || muted != prev_muted {
                 // SAFETY: `ptr` is exclusively owned under `_lock_guard`.
                 unsafe { E::set_instrument_mute(ptr.as_ptr(), idx as i32, i32::from(muted)) };
             }

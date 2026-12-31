@@ -22,7 +22,6 @@ use modtrak_audio_core::MidiLoopPolicy;
 
 const BANK_LIMIT: u64 = 512 * 1024 * 1024;
 const TAIL_SECONDS: u64 = 2;
-const PREROLL_SECONDS: u64 = 2;
 const FADE_SECONDS: f64 = 0.01;
 
 #[derive(Debug, Error)]
@@ -724,8 +723,7 @@ impl MidiPlayback {
         }
     }
 
-    /// Event-only fast-forward to `target - 2s`, followed by a 2s DSP pre-roll so active
-    /// voices and effects converge without rendering the entire preceding song.
+    /// Event-only MIDI chase to `target`, retriggering held non-percussion notes immediately.
     pub fn seek(
         &mut self,
         seconds: f64,
@@ -740,13 +738,11 @@ impl MidiPlayback {
         self.position_frames = 0;
         self.loops_done = 0;
 
-        let preroll_frames = u64::from(self.rate) * PREROLL_SECONDS;
-        let fast_forward_until = target.saturating_sub(preroll_frames);
-        if fast_forward_until > 0 {
+        if target > 0 {
             let mut state = FastForwardState::new();
             let mut processed = 0_usize;
             while let Some(&event) = self.events.get(self.event_index) {
-                if event.frame >= fast_forward_until {
+                if event.frame >= target {
                     break;
                 }
                 if processed.is_multiple_of(1024) && !continue_replay(event.frame, target) {
@@ -757,16 +753,7 @@ impl MidiPlayback {
                 self.event_index += 1;
             }
             state.retrigger_active(self.synth.as_mut());
-            self.position_frames = fast_forward_until;
-        }
-
-        let (mut left, mut right) = ([0.0; 1024], [0.0; 1024]);
-        while self.position_frames < target {
-            if !continue_replay(self.position_frames, target) {
-                return Err(MidiError::Cancelled);
-            }
-            let count = (target - self.position_frames).min(1024) as usize;
-            self.render_raw(&mut left[..count], &mut right[..count]);
+            self.position_frames = target;
         }
         Ok(self.position_seconds())
     }

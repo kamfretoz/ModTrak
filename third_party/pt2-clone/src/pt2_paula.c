@@ -10,6 +10,7 @@
 #include <string.h>
 #include <math.h>
 #include "pt2_header.h" // PI
+#include "pt2_structs.h"
 #include "pt2_audio.h"
 #include "pt2_paula.h"
 #include "pt2_blep.h"
@@ -394,7 +395,10 @@ void paulaGenerateSamples(float *fOutL, float *fOutR, int32_t numSamples)
 			continue;
 
 		float *fMixBuffer = fMixBufSelect[i]; // what output channel to mix into (L, R, R, L)
-		const bool ch_muted = modtrak_pt2_ch_mute[i] != 0;
+		/* MODTRAK_PATCH: also check per-sample mute on active voices */
+		extern uint8_t modtrak_pt2_smp_mute[32];
+		const bool ch_muted = (modtrak_pt2_ch_mute[i] != 0)
+			|| (song != NULL && modtrak_pt2_smp_mute[song->channels[i].n_samplenum & 31] != 0);
 		const float ch_vol = modtrak_pt2_ch_vol[i];
 		const float ch_pan = modtrak_pt2_ch_pan[i];
 		const bool has_pan = ch_pan >= -1.0f && ch_pan <= 1.0f;

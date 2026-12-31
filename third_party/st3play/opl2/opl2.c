@@ -17,6 +17,7 @@
 #include <math.h>
 #include "opl2.h"
 #include "../dig.h" // 8bb: CLAMP(), etc.
+#include "../digdata.h"
 #include "../mixer/sinc.h"
 
 #define ISA_OSCPIN_CLK (157500000.0 / 11.0) /* 8bb: exact nominal clock */
@@ -342,6 +343,7 @@ static float OutputOPL2Sample(void)
 
 	// Sum the output of each channel
 	extern uint8_t modtrak_st3_ch_mute[32];
+	extern uint8_t modtrak_st3_ins_mute[100];
 	extern float modtrak_st3_ch_vol[32];
 	extern float modtrak_st3_opl_factor;
 	extern float modtrak_st3_ch_scope[32][MODTRAK_SCOPE_LEN];
@@ -352,7 +354,9 @@ static float OutputOPL2Sample(void)
 		int16_t ch_out = ChannelOutput(Ch);
 		int32_t st3_ch = 16 + i;
 		float tap = 0.0f;
-		if (!modtrak_st3_ch_mute[st3_ch])
+		const uint8_t adl_ins = song._zchn[st3_ch].lastadlins;
+		const bool ins_muted = (adl_ins > 0 && adl_ins < 100 && modtrak_st3_ins_mute[adl_ins] != 0);
+		if (!modtrak_st3_ch_mute[st3_ch] && !ins_muted)
 		{
 			float scaled = (float)ch_out * modtrak_st3_ch_vol[st3_ch] * modtrak_st3_opl_factor;
 			mix += (int32_t)scaled;

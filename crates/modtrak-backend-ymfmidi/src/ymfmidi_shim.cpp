@@ -54,15 +54,12 @@ void modtrak_ymfmidi_destroy(ModtrakYmfMidi *dev) {
     delete dev;
 }
 
-void modtrak_ymfmidi_reset(ModtrakYmfMidi *dev, const uint8_t *patch_data, size_t patch_len) {
+void modtrak_ymfmidi_reset(ModtrakYmfMidi *dev) {
     if (!dev) {
         return;
     }
     try {
         dev->player.reset();
-        if (patch_data && patch_len > 0) {
-            (void)dev->player.loadPatches(patch_data, patch_len);
-        }
     } catch (...) {
     }
 }
@@ -102,15 +99,7 @@ void modtrak_ymfmidi_rt_controller(ModtrakYmfMidi *dev, uint8_t ch, uint8_t ctrl
         return;
     }
     try {
-        const uint8_t c = ch & 0x0f;
-        const uint8_t cc = ctrl & 0x7f;
-        if (cc == 120 || cc == 123) {
-            for (uint8_t note = 0; note < 128; ++note) {
-                dev->player.midiNoteOff(c, note);
-            }
-            return;
-        }
-        dev->player.midiControlChange(c, cc, val & 0x7f);
+        dev->player.midiControlChange(ch & 0x0f, ctrl & 0x7f, val & 0x7f);
     } catch (...) {
     }
 }

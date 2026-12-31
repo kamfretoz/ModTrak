@@ -323,6 +323,10 @@ ModtrakPt2State *modtrak_pt2_open(const uint8_t *data, size_t len, uint32_t samp
     }
 
     reset_engine_globals(sample_rate);
+    extern uint8_t modtrak_pt2_ch_mute[PAULA_VOICES];
+    extern uint8_t modtrak_pt2_smp_mute[32];
+    memset(modtrak_pt2_ch_mute, 0, sizeof(modtrak_pt2_ch_mute));
+    memset(modtrak_pt2_smp_mute, 0, sizeof(modtrak_pt2_smp_mute));
 
     uint8_t chn = 0;
     uint32_t num_pats = 0;

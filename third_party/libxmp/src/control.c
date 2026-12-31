@@ -609,6 +609,14 @@ int xmp_set_tempo_factor(xmp_context opaque, double val)
 }
 
 /* MODTRAK_PATCH: per-channel pan override and instrument/sample mute */
+void libxmp_modtrak_reset_voices(xmp_context opaque)
+{
+	struct context_data *ctx = (struct context_data *)opaque;
+	if (ctx && ctx->state >= XMP_STATE_PLAYING) {
+		libxmp_virt_reset(ctx);
+	}
+}
+
 void libxmp_modtrak_set_channel_pan_override(xmp_context opaque, int chn, int pan)
 {
 	struct context_data *ctx = (struct context_data *)opaque;
