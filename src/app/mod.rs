@@ -154,7 +154,7 @@ impl SettingsCategory {
         match self {
             Self::Audio => &["Output", "DSP"],
             Self::Engines => &["Tracker", "MIDI", "Chiptune"],
-            Self::Interface => &["Appearance", "Terminal"],
+            Self::Interface => &["Appearance", "Visualizer", "Terminal"],
             Self::Playback | Self::Library | Self::System => &[],
         }
     }
