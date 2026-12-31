@@ -97,26 +97,18 @@ pub(in crate::ui) fn render(frame: &mut Frame<'_>, app: &mut App, main: Rect) {
                         }
                     }
                 });
-            let mut time_spans = vec![Span::styled("Time: ", Style::default().fg(ink(app, MUTED)))];
-            push_text_cursor_spans(
-                &mut time_spans,
-                app,
-                text,
-                app.modal_cursor,
-                Style::default().fg(ink(app, TEXT)),
-                Style::default().fg(ink(app, FOCUS)),
-            );
-            let mut lines = vec![Line::from(time_spans)];
+            let mut extra = Vec::new();
             if let Some(pos) = position {
-                lines.push(Line::from(Span::styled(
+                extra.push(Line::from(Span::styled(
                     pos,
                     Style::default().fg(ink(app, MUTED)),
                 )));
             }
-            lines.push(Line::from(Span::styled(
+            extra.push(Line::from(Span::styled(
                 "e.g. 90 or 1:30",
                 Style::default().fg(ink(app, MUTED)),
             )));
+            let lines = text_input_lines(app, "Time: ", text, false, &[], &extra);
             render_styled_box(
                 frame,
                 app,
@@ -153,29 +145,11 @@ pub(in crate::ui) fn render(frame: &mut Frame<'_>, app: &mut App, main: Rect) {
                 ),
                 _ => ("Edit setting", "Leave empty to clear"),
             };
-            let displayed = if *masked {
-                "*".repeat(text.chars().count())
-            } else {
-                text.clone()
-            };
-            let cursor = if *masked {
-                displayed.len()
-            } else {
-                app.modal_cursor
-            };
-            let mut value_spans = vec![Span::styled("Value: ", Style::default().fg(ink(app, MUTED)))];
-            push_text_cursor_spans(
-                &mut value_spans,
-                app,
-                &displayed,
-                cursor,
-                Style::default().fg(ink(app, TEXT)),
-                Style::default().fg(ink(app, FOCUS)),
-            );
-            let lines = vec![
-                Line::from(value_spans),
-                Line::from(Span::styled(hint, Style::default().fg(ink(app, MUTED)))),
-            ];
+            let extra = [Line::from(Span::styled(
+                hint,
+                Style::default().fg(ink(app, MUTED)),
+            ))];
+            let lines = text_input_lines(app, "Value: ", text, *masked, &[], &extra);
             render_styled_box(frame, app, main, 68, 8, title, lines, FOCUS, DEFAULT_HINTS)
         }
         Overlay::Bank(_) => {
@@ -222,58 +196,27 @@ pub(in crate::ui) fn render(frame: &mut Frame<'_>, app: &mut App, main: Rect) {
                 let n = app.playlists.entries.len();
                 format!("{n} playlist{}", if n == 1 { "" } else { "s" })
             };
-            let mut name_spans = vec![Span::styled("Name: ", Style::default().fg(ink(app, MUTED)))];
-            push_text_cursor_spans(
-                &mut name_spans,
-                app,
-                text,
-                app.modal_cursor,
-                Style::default().fg(ink(app, TEXT)),
-                Style::default().fg(ink(app, FOCUS)),
-            );
-            let lines = vec![
-                Line::from(name_spans),
-                Line::from(Span::styled(detail, Style::default().fg(ink(app, MUTED)))),
-            ];
-            render_styled_box(
-                frame,
-                app,
-                main,
-                62,
-                8,
-                if *save {
-                    "Save playlist as"
-                } else {
-                    "Load playlist"
-                },
-                lines,
-                FOCUS,
-                DEFAULT_HINTS,
-            )
+            let extra = [Line::from(Span::styled(
+                detail,
+                Style::default().fg(ink(app, MUTED)),
+            ))];
+            let title = if *save {
+                "Save playlist as"
+            } else {
+                "Load playlist"
+            };
+            let lines = text_input_lines(app, "Name: ", text, false, &[], &extra);
+            render_styled_box(frame, app, main, 62, 8, title, lines, FOCUS, DEFAULT_HINTS)
         }
         Overlay::RenamePlaylist { from, text } => {
-            let mut name_spans = vec![Span::styled(
-                "New name: ",
-                Style::default().fg(ink(app, MUTED)),
-            )];
-            push_text_cursor_spans(
-                &mut name_spans,
-                app,
-                text,
-                app.modal_cursor,
-                Style::default().fg(ink(app, TEXT)),
-                Style::default().fg(ink(app, FOCUS)),
-            );
-            let lines = vec![
-                Line::from(vec![
-                    Span::styled("Current: ", Style::default().fg(ink(app, MUTED))),
-                    Span::styled(
-                        safe_text(from).into_owned(),
-                        Style::default().fg(ink(app, TEXT)),
-                    ),
-                ]),
-                Line::from(name_spans),
-            ];
+            let before = [Line::from(vec![
+                Span::styled("Current: ", Style::default().fg(ink(app, MUTED))),
+                Span::styled(
+                    safe_text(from).into_owned(),
+                    Style::default().fg(ink(app, TEXT)),
+                ),
+            ])];
+            let lines = text_input_lines(app, "New name: ", text, false, &before, &[]);
             render_styled_box(
                 frame,
                 app,
@@ -1334,6 +1277,43 @@ pub(in crate::ui) fn render_styled_box(
     );
     let area = centered_box(main, adj_w, adj_h);
     render_styled_box_in_area(frame, app, area, title, lines, border_role, hints);
+}
+
+fn text_input_lines(
+    app: &App,
+    prompt: &str,
+    text: &str,
+    masked: bool,
+    before: &[Line<'static>],
+    after: &[Line<'static>],
+) -> Vec<Line<'static>> {
+    let displayed = if masked {
+        std::borrow::Cow::Owned("*".repeat(text.chars().count()))
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    };
+    let cursor = if masked {
+        displayed.len()
+    } else {
+        app.modal_cursor
+    };
+    let mut input_spans = vec![Span::styled(
+        prompt.to_owned(),
+        Style::default().fg(ink(app, MUTED)),
+    )];
+    push_text_cursor_spans(
+        &mut input_spans,
+        app,
+        &displayed,
+        cursor,
+        Style::default().fg(ink(app, TEXT)),
+        Style::default().fg(ink(app, FOCUS)),
+    );
+    let mut lines = Vec::with_capacity(before.len() + 1 + after.len());
+    lines.extend_from_slice(before);
+    lines.push(Line::from(input_spans));
+    lines.extend_from_slice(after);
+    lines
 }
 
 pub(in crate::ui) fn modal_surface_style(app: &App) -> Style {
