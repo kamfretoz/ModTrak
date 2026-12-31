@@ -157,18 +157,51 @@ pub(in crate::ui) fn render_inner(
     }
 
     if entries.is_empty() {
-        let msg = if list_area.width >= 48 {
-            "Empty queue. Add tracks from Files or press o."
+        let mid_y = list_area.y + list_area.height / 2;
+        if list_area.height >= 3 && list_area.width >= 36 {
+            let head_area = Rect {
+                x: list_area.x,
+                y: mid_y.saturating_sub(1),
+                width: list_area.width,
+                height: 1,
+            };
+            let hint_area = Rect {
+                x: list_area.x,
+                y: mid_y,
+                width: list_area.width,
+                height: 1,
+            };
+            let hint = if list_area.width >= 52 {
+                "Press o to import or add tracks from Files / Library"
+            } else {
+                "Press o to import or add from Files"
+            };
+            frame.render_widget(
+                ratatui::widgets::Paragraph::new("Empty queue")
+                    .alignment(ratatui::layout::Alignment::Center)
+                    .style(Style::default().fg(ink(TEXT))),
+                head_area,
+            );
+            frame.render_widget(
+                ratatui::widgets::Paragraph::new(hint)
+                    .alignment(ratatui::layout::Alignment::Center)
+                    .style(Style::default().fg(ink(MUTED))),
+                hint_area,
+            );
         } else {
-            "Empty queue"
-        };
-        crate::ui::chrome::render_centered_message(
-            frame,
-            list_area,
-            msg,
-            opts.ascii,
-            Style::default().fg(ink(MUTED)),
-        );
+            let msg = if list_area.width >= 48 {
+                "Empty queue. Add tracks from Files or press o."
+            } else {
+                "Empty queue"
+            };
+            crate::ui::chrome::render_centered_message(
+                frame,
+                list_area,
+                msg,
+                opts.ascii,
+                Style::default().fg(ink(MUTED)),
+            );
+        }
         return (
             Some(ListHit {
                 area: inner,
@@ -184,6 +217,7 @@ pub(in crate::ui) fn render_inner(
     let header_margin = crate::ui::density::list_header_margin(opts.density, list_area.height);
     let header_rows = if show_header { 1 + header_margin } else { 0 };
     let show_index = list_area.width >= 26;
+    let idx_w: u16 = entries.len().max(1).to_string().len().max(3) as u16;
     let show_time = list_area.width >= 30;
     let show_format = list_area.width >= 66;
     let show_folder = list_area.width >= 90;
@@ -333,7 +367,7 @@ pub(in crate::ui) fn render_inner(
                 vec![TableCell::from(gutter).style(Style::default().fg(ink(gutter_color)))];
             if show_index {
                 cells.push(
-                    TableCell::from(format!("{:>3}", index + 1))
+                    TableCell::from(format!("{:>width$}", index + 1, width = usize::from(idx_w)))
                         .style(Style::default().fg(ink(MUTED))),
                 );
             }
@@ -382,7 +416,7 @@ pub(in crate::ui) fn render_inner(
         + usize::from(show_time);
     let gaps = usize::from(col_spacing) * col_count.saturating_sub(1);
     let fixed_other = usize::from(gutter_w)
-        + if show_index { 3 } else { 0 }
+        + if show_index { usize::from(idx_w) } else { 0 }
         + if show_format { usize::from(fmt_w) } else { 0 }
         + if show_time { 5 } else { 0 }
         + gaps;
@@ -417,7 +451,7 @@ pub(in crate::ui) fn render_inner(
 
     let mut widths = vec![Constraint::Length(gutter_w)];
     if show_index {
-        widths.push(Constraint::Length(3));
+        widths.push(Constraint::Length(idx_w));
     }
     widths.push(Constraint::Min(10));
     if show_folder {
@@ -434,7 +468,7 @@ pub(in crate::ui) fn render_inner(
     if show_header {
         let mut hdr = vec![TableCell::from("")];
         if show_index {
-            hdr.push(TableCell::from("  #"));
+            hdr.push(TableCell::from(format!("{:>width$}", "#", width = usize::from(idx_w))));
         }
         hdr.push(TableCell::from("Title"));
         if show_folder {

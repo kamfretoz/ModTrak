@@ -219,25 +219,59 @@ pub(in crate::ui) fn render_body(
     }
 
     if filtered.is_empty() {
-        let msg = if !app.playlists.query.is_empty() {
-            filter_bar::no_matches_message(&app.playlists.query, list_area.width, app.ascii_mode)
-        } else if list_area.width >= 48 {
-            "No playlists. Press Ctrl+S to save the queue.".to_owned()
+        if !app.playlists.query.is_empty() {
+            let msg = filter_bar::no_matches_message(
+                &app.playlists.query,
+                list_area.width,
+                app.ascii_mode,
+            );
+            crate::ui::chrome::render_centered_message(
+                frame,
+                list_area,
+                &msg,
+                app.ascii_mode,
+                Style::default().fg(ink(app, WARNING)),
+            );
+        } else if list_area.height >= 3 && list_area.width >= 38 {
+            let mid_y = list_area.y + list_area.height / 2;
+            let head_area = Rect {
+                x: list_area.x,
+                y: mid_y.saturating_sub(1),
+                width: list_area.width,
+                height: 1,
+            };
+            let hint_area = Rect {
+                x: list_area.x,
+                y: mid_y,
+                width: list_area.width,
+                height: 1,
+            };
+            frame.render_widget(
+                ratatui::widgets::Paragraph::new("No playlists yet")
+                    .alignment(ratatui::layout::Alignment::Center)
+                    .style(Style::default().fg(ink(app, TEXT))),
+                head_area,
+            );
+            frame.render_widget(
+                ratatui::widgets::Paragraph::new("Press Ctrl+S to save the current queue")
+                    .alignment(ratatui::layout::Alignment::Center)
+                    .style(Style::default().fg(ink(app, MUTED))),
+                hint_area,
+            );
         } else {
-            "No playlists".to_owned()
-        };
-        let color = if !app.playlists.query.is_empty() {
-            WARNING
-        } else {
-            MUTED
-        };
-        crate::ui::chrome::render_centered_message(
-            frame,
-            list_area,
-            &msg,
-            app.ascii_mode,
-            Style::default().fg(ink(app, color)),
-        );
+            let msg = if list_area.width >= 48 {
+                "No playlists. Press Ctrl+S to save the queue."
+            } else {
+                "No playlists"
+            };
+            crate::ui::chrome::render_centered_message(
+                frame,
+                list_area,
+                msg,
+                app.ascii_mode,
+                Style::default().fg(ink(app, MUTED)),
+            );
+        }
         return (
             Some(ListHit {
                 area,
@@ -286,14 +320,12 @@ pub(in crate::ui) fn render_body(
             } else {
                 let s = if is_sel {
                     if plain { '>' } else { '│' }
-                } else if is_active {
-                    active_glyph
                 } else {
                     ' '
                 };
                 let e = if has_err {
                     '!'
-                } else if is_active && is_sel {
+                } else if is_active {
                     active_glyph
                 } else {
                     ' '
@@ -303,7 +335,7 @@ pub(in crate::ui) fn render_body(
 
             let gutter_color = if has_err {
                 ERROR
-            } else if is_active && !is_sel {
+            } else if is_active {
                 PLAYING
             } else if is_sel {
                 FOCUS
@@ -354,10 +386,17 @@ pub(in crate::ui) fn render_body(
                 name_cell,
             ];
             if show_tracks {
-                let t = entry.tracks.map_or_else(String::new, |n| n.to_string());
-                cells.push(
-                    Cell::from(format!("{t:>6}")).style(Style::default().fg(ink(app, MUTED))),
-                );
+                if has_err {
+                    cells.push(
+                        Cell::from(format!("{:>6}", "err"))
+                            .style(Style::default().fg(ink(app, ERROR))),
+                    );
+                } else {
+                    let t = entry.tracks.map_or_else(String::new, |n| n.to_string());
+                    cells.push(
+                        Cell::from(format!("{t:>6}")).style(Style::default().fg(ink(app, MUTED))),
+                    );
+                }
             }
             if show_duration {
                 let d = entry

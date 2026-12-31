@@ -72,6 +72,18 @@ const QUEUE_HINTS: &[(&str, &str)] = &[
     ("?", "help"),
 ];
 
+const QUEUE_MISSING_HINTS: &[(&str, &str)] = &[
+    ("↵", "play"),
+    ("X", "prune"),
+    ("d", "delete"),
+    ("c", "clear"),
+    ("u", "undo"),
+    ("/", "find"),
+    ("Tab", "files"),
+    ("w", "split"),
+    ("?", "help"),
+];
+
 const QUEUE_SEARCHED_HINTS: &[(&str, &str)] = &[
     ("↵", "play"),
     ("</>", "match"),
@@ -169,6 +181,14 @@ const SPLIT_QUEUE_HINTS: &[(&str, &str)] = &[
     ("w", "unsplit"),
     ("?", "help"),
 ];
+const SPLIT_QUEUE_MISSING_HINTS: &[(&str, &str)] = &[
+    ("↵", "play"),
+    ("X", "prune"),
+    ("d", "remove"),
+    ("u", "undo"),
+    ("w", "unsplit"),
+    ("?", "help"),
+];
 const SPLIT_QUEUE_SEARCHED_HINTS: &[(&str, &str)] = &[
     ("↵", "play"),
     ("</>", "match"),
@@ -222,6 +242,13 @@ fn queue_hints(app: &App, split: bool) -> &'static [(&'static str, &'static str)
             SPLIT_QUEUE_SEARCHED_HINTS
         } else {
             QUEUE_SEARCHED_HINTS
+        };
+    }
+    if app.queue.unavailable_count() > 0 {
+        return if split {
+            SPLIT_QUEUE_MISSING_HINTS
+        } else {
+            QUEUE_MISSING_HINTS
         };
     }
     if split {
