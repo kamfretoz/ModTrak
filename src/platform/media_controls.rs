@@ -73,19 +73,19 @@ pub fn format_track_id(id: u64) -> String {
     format!("/org/modtrak/track/{id}")
 }
 
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn snapshot_duration_secs(duration_us: Option<i64>) -> Option<f64> {
     duration_us
         .filter(|&d| d > 0)
         .map(|d| d as f64 / 1_000_000.0)
 }
 
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn position_secs_clamped(position_us: i64) -> f64 {
     (position_us.max(0) as f64) / 1_000_000.0
 }
 
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) const fn playback_rate_for(status: MprisStatus) -> f64 {
     match status {
         MprisStatus::Playing => 1.0,

@@ -1289,10 +1289,10 @@ pub(super) fn spawn(
                         }
                     }
                 }
-                if let Some(request) = work.picker {
-                    if replies.send(picker.execute(request)).is_err() {
-                        break;
-                    }
+                if let Some(request) = work.picker
+                    && replies.send(picker.execute(request)).is_err()
+                {
+                    break;
                 }
                 if let Some((id, path)) = work.timeline {
                     let result = MidiTimeline::open(&path, || {

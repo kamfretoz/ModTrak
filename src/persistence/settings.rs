@@ -147,6 +147,10 @@ pub enum VisualChoice {
     Goniometer,
     #[serde(rename = "pitch-roll", alias = "note-dots")]
     NoteDots,
+    Keyboard,
+    Chromagram,
+    AnalogVu,
+    Demoscene,
     Dash,
 }
 impl From<crate::app::Visual> for VisualChoice {
@@ -160,6 +164,10 @@ impl From<crate::app::Visual> for VisualChoice {
             crate::app::Visual::Levels => Self::Levels,
             crate::app::Visual::Goniometer => Self::Goniometer,
             crate::app::Visual::NoteDots => Self::NoteDots,
+            crate::app::Visual::Keyboard => Self::Keyboard,
+            crate::app::Visual::Chromagram => Self::Chromagram,
+            crate::app::Visual::AnalogVu => Self::AnalogVu,
+            crate::app::Visual::Demoscene => Self::Demoscene,
             crate::app::Visual::Dash => Self::Dash,
         }
     }
@@ -175,6 +183,10 @@ impl From<VisualChoice> for crate::app::Visual {
             VisualChoice::Levels => Self::Levels,
             VisualChoice::Goniometer => Self::Goniometer,
             VisualChoice::NoteDots => Self::NoteDots,
+            VisualChoice::Keyboard => Self::Keyboard,
+            VisualChoice::Chromagram => Self::Chromagram,
+            VisualChoice::AnalogVu => Self::AnalogVu,
+            VisualChoice::Demoscene => Self::Demoscene,
             VisualChoice::Dash => Self::Dash,
         }
     }
@@ -804,12 +816,16 @@ pub struct Settings {
     pub midi_in_port: Option<String>,
     #[serde(default)]
     pub opl_bank: u16,
+    #[serde(default)]
+    pub custom_opl_bank: Option<NativePath>,
     #[serde(default, deserialize_with = "deserialize_enum_or_default")]
     pub midi_loop_policy: modtrak_audio_core::MidiLoopPolicy,
     #[serde(default)]
     pub tracker_dsp: modtrak_audio_core::TrackerDspConfig,
     #[serde(default)]
     pub master_dsp: modtrak_audio_core::MasterDspConfig,
+    #[serde(default)]
+    pub chip_dsp: modtrak_audio_core::ChipDspConfig,
     #[serde(default)]
     pub format_profiles: std::collections::BTreeMap<String, FormatProfile>,
     #[serde(default)]
@@ -826,6 +842,59 @@ pub struct Settings {
     pub allow_queue_duplicates: bool,
     #[serde(default)]
     pub keybindings: std::collections::BTreeMap<crate::keymap::Action, crokey::KeyCombination>,
+    #[serde(default)]
+    pub midi_cc_bindings: Vec<MidiCcBinding>,
+    /// Optional Discord Rich Presence (disabled by default until opted in).
+    #[serde(default)]
+    pub discord_rpc_enabled: bool,
+    /// Discord Application Client ID for Rich Presence (set in `settings.toml`).
+    #[serde(default)]
+    pub discord_client_id: Option<String>,
+    /// Optional ListenBrainz / offline scrobble queue (disabled by default until opted in).
+    #[serde(default)]
+    pub scrobble_enabled: bool,
+    #[serde(default)]
+    pub listenbrainz_token: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MidiCcTarget {
+    MasterVolume,
+    EqBass,
+    EqMid,
+    EqTreble,
+    Varispeed,
+    StereoSep,
+    PlayPause,
+    NextTrack,
+    PrevTrack,
+    MuteChannel(u8),
+}
+
+impl MidiCcTarget {
+    pub fn label(self) -> String {
+        match self {
+            Self::MasterVolume => "Master Volume".to_owned(),
+            Self::EqBass => "EQ Bass".to_owned(),
+            Self::EqMid => "EQ Mid".to_owned(),
+            Self::EqTreble => "EQ Treble".to_owned(),
+            Self::Varispeed => "Tape Varispeed".to_owned(),
+            Self::StereoSep => "Stereo Separation".to_owned(),
+            Self::PlayPause => "Play / Pause".to_owned(),
+            Self::NextTrack => "Next Track".to_owned(),
+            Self::PrevTrack => "Previous Track".to_owned(),
+            Self::MuteChannel(ch) => format!("Mute Ch {}", ch + 1),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MidiCcBinding {
+    #[serde(default)]
+    pub channel: Option<u8>,
+    pub cc: u8,
+    pub target: MidiCcTarget,
 }
 
 impl Default for Settings {
@@ -881,9 +950,11 @@ impl Default for Settings {
             midi_out_port: None,
             midi_in_port: None,
             opl_bank: 0,
+            custom_opl_bank: None,
             midi_loop_policy: modtrak_audio_core::MidiLoopPolicy::default(),
             tracker_dsp: modtrak_audio_core::TrackerDspConfig::default(),
             master_dsp: modtrak_audio_core::MasterDspConfig::default(),
+            chip_dsp: modtrak_audio_core::ChipDspConfig::default(),
             format_profiles: std::collections::BTreeMap::new(),
             library_sources: Vec::new(),
             sid_silence_timeout_secs: None,
@@ -892,6 +963,11 @@ impl Default for Settings {
             skip_short_subsongs: false,
             allow_queue_duplicates: false,
             keybindings: std::collections::BTreeMap::new(),
+            midi_cc_bindings: Vec::new(),
+            discord_rpc_enabled: false,
+            discord_client_id: None,
+            scrobble_enabled: false,
+            listenbrainz_token: None,
         }
     }
 }
@@ -947,7 +1023,7 @@ impl Settings {
                 }
             }
         }
-        for path in [&self.soundfont, &self.last_directory]
+        for path in [&self.soundfont, &self.last_directory, &self.custom_opl_bank]
             .into_iter()
             .flatten()
         {

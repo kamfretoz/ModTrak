@@ -13,6 +13,17 @@ use crate::{files::SortOrder, persistence::LibrarySource};
 
 pub const MAX_LIBRARY_ENTRIES: usize = 200_000;
 
+#[derive(Debug, Clone, Default)]
+pub struct LibraryStatsSummary {
+    pub total_tracks: usize,
+    pub played_tracks: usize,
+    pub favorite_tracks: usize,
+    pub total_duration_secs: u64,
+    pub top_formats: Vec<(String, usize)>,
+    pub duplicate_groups: usize,
+    pub duplicate_files: usize,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LibraryGroup {
     #[default]
@@ -576,6 +587,17 @@ impl LibraryIndex {
         Some((path, state))
     }
 
+    pub fn set_favorite(&mut self, path: &Path, favorite: bool) {
+        if let Some(&idx) = self.by_path.get(path)
+            && let Some(entry) = self.entries.get_mut(idx)
+        {
+            entry.favorite = favorite;
+            if self.group == LibraryGroup::Favorites {
+                self.rebuild_filtered(true);
+            }
+        }
+    }
+
     pub fn mark_played(&mut self, path: &Path) -> u64 {
         let secs = mtime_to_secs(SystemTime::now()).max(1);
         if let Some(&idx) = self.by_path.get(path)
@@ -661,6 +683,48 @@ impl LibraryIndex {
             .collect()
     }
 
+    /// Computes summary stats and duplicate `(filename, size)` groups for the Stats overlay.
+    pub fn stats_summary(&self) -> LibraryStatsSummary {
+        let mut by_format: std::collections::BTreeMap<String, usize> =
+            std::collections::BTreeMap::new();
+        let mut dup_counts: HashMap<(String, u64), usize> = HashMap::new();
+        let mut favorites = 0usize;
+        let mut played = 0usize;
+        let mut total_secs = 0u64;
+        for e in &self.entries {
+            *by_format.entry(e.format_tag().into_owned()).or_insert(0) += 1;
+            *dup_counts
+                .entry((e.file_name.to_ascii_lowercase(), e.size))
+                .or_insert(0) += 1;
+            if e.favorite {
+                favorites += 1;
+            }
+            if e.last_played_secs > 0 {
+                played += 1;
+            }
+            if let Some(d) = e.duration {
+                total_secs = total_secs.saturating_add(d.as_secs());
+            }
+        }
+        let mut top_formats: Vec<(String, usize)> = by_format.into_iter().collect();
+        top_formats.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let duplicate_groups = dup_counts.values().filter(|&&c| c > 1).count();
+        let duplicate_files: usize = dup_counts
+            .values()
+            .filter(|&&c| c > 1)
+            .map(|&c| c - 1)
+            .sum();
+        LibraryStatsSummary {
+            total_tracks: self.entries.len(),
+            played_tracks: played,
+            favorite_tracks: favorites,
+            total_duration_secs: total_secs,
+            top_formats,
+            duplicate_groups,
+            duplicate_files,
+        }
+    }
+
     fn reindex_map(&mut self) {
         self.by_path.clear();
         for (idx, entry) in self.entries.iter().enumerate() {
@@ -678,6 +742,23 @@ impl LibraryIndex {
             .iter()
             .fold(0_u64, |acc, token| acc | compute_char_mask(token));
 
+        let mut dup_keys: Option<HashSet<(String, u64)>> = None;
+        if tokens.iter().any(|t| t == "dup:yes" || t == "dup:true") {
+            let mut counts: HashMap<(String, u64), usize> = HashMap::new();
+            for e in &self.entries {
+                *counts
+                    .entry((e.file_name.to_ascii_lowercase(), e.size))
+                    .or_insert(0) += 1;
+            }
+            dup_keys = Some(
+                counts
+                    .into_iter()
+                    .filter(|(_, c)| *c > 1)
+                    .map(|(k, _)| k)
+                    .collect(),
+            );
+        }
+
         let matches = |entry: &LibraryEntry| -> bool {
             let group_ok = match self.group {
                 LibraryGroup::All => true,
@@ -694,12 +775,67 @@ impl LibraryIndex {
             if tokens.is_empty() {
                 return true;
             }
-            if (entry.char_mask & query_mask) != query_mask {
-                return false;
+            for token in &tokens {
+                if let Some((prefix, val)) = token.split_once(':') {
+                    match prefix {
+                        "fmt" | "format" | "chip" => {
+                            if !entry.format_tag().to_ascii_lowercase().contains(val) {
+                                return false;
+                            }
+                            continue;
+                        }
+                        "ch" | "channels" => {
+                            let ok = if let Some(n) = val.strip_prefix('>').and_then(|s| s.parse::<u16>().ok()) {
+                                entry.channels > n
+                            } else if let Some(n) = val.strip_prefix('<').and_then(|s| s.parse::<u16>().ok()) {
+                                entry.channels < n
+                            } else if let Ok(n) = val.parse::<u16>() {
+                                entry.channels == n
+                            } else {
+                                true
+                            };
+                            if !ok {
+                                return false;
+                            }
+                            continue;
+                        }
+                        "fav" | "star" => {
+                            let want = matches!(val, "1" | "yes" | "true");
+                            if entry.favorite != want {
+                                return false;
+                            }
+                            continue;
+                        }
+                        "unplayed" => {
+                            let want = matches!(val, "1" | "yes" | "true");
+                            if (entry.last_played_secs == 0) != want {
+                                return false;
+                            }
+                            continue;
+                        }
+                        "dup" => {
+                            if let Some(ref dups) = dup_keys
+                                && !dups.contains(&(entry.file_name.to_ascii_lowercase(), entry.size))
+                            {
+                                return false;
+                            }
+                            continue;
+                        }
+                        "author" | "sample" | "msg" | "tag" => {
+                            if !val.is_empty() && !entry.haystack_lower.contains(val) {
+                                return false;
+                            }
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
+                if !entry.haystack_lower.contains(token.as_str()) {
+                    return false;
+                }
             }
-            tokens
-                .iter()
-                .all(|token| entry.haystack_lower.contains(token.as_str()))
+            let _ = query_mask;
+            true
         };
 
         let did_full_rebuild =

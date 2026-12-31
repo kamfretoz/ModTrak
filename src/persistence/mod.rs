@@ -19,9 +19,9 @@ pub use db::{
 pub use path::{Encoding, NativePath, Platform};
 pub use settings::{
     CustomPalette, DashPane, DeckCenterChoice, DeckPanelPolicy, DeckScopeMode, FormatProfile,
-    GraphicsProtocol, GraphicsQuality, KeymapMode, LibrarySource, LoadedQueue, RepeatChoice,
-    Settings, StartupTabChoice, Theme, TrackOverrides, TrackerLayoutChoice, TransportSize,
-    UiDensity, VisualChoice, VisualCycle, VisualCycleOrder,
+    GraphicsProtocol, GraphicsQuality, KeymapMode, LibrarySource, LoadedQueue, MidiCcBinding,
+    MidiCcTarget, RepeatChoice, Settings, StartupTabChoice, Theme, TrackOverrides,
+    TrackerLayoutChoice, TransportSize, UiDensity, VisualChoice, VisualCycle, VisualCycleOrder,
 };
 
 const MAX_BYTES: u64 = 4 * 1024 * 1024;

@@ -295,6 +295,10 @@ pub enum Command {
         #[arg(long)]
         opl_bank: Option<u16>,
 
+        /// External OPL3 FM patch bank file (.wopl/.op2/.ad/.opl/.tmb)
+        #[arg(long, value_name = "PATH")]
+        opl_bank_file: Option<PathBuf>,
+
         /// Sample rate in Hz (16000..=192000)
         #[arg(long, default_value_t = 48_000, value_parser = clap::value_parser!(u32).range(16_000..=192_000))]
         sample_rate: u32,
@@ -358,6 +362,10 @@ pub enum Command {
         #[arg(long)]
         opl_bank: Option<u16>,
 
+        /// External OPL3 FM patch bank file (.wopl/.op2/.ad/.opl/.tmb)
+        #[arg(long, value_name = "PATH")]
+        opl_bank_file: Option<PathBuf>,
+
         /// Sample rate in Hz (16000..=192000)
         #[arg(long, default_value_t = 48_000, value_parser = clap::value_parser!(u32).range(16_000..=192_000))]
         sample_rate: u32,
@@ -365,6 +373,14 @@ pub enum Command {
         /// Tracker subsong index (0-based)
         #[arg(long, default_value_t = 0)]
         subsong: usize,
+
+        /// Render every subsong to separate files (<stem>_subNN.<ext>)
+        #[arg(long)]
+        all_subsongs: bool,
+
+        /// Mute channels during export (hex mask like 0x05 or comma-separated 1-based list like 1,3)
+        #[arg(long, value_name = "MASK")]
+        mute_mask: Option<String>,
 
         /// Output sample format (16-bit PCM or 32-bit float WAV)
         #[arg(long, value_enum, default_value_t = BitDepthArg::Pcm16)]
@@ -416,6 +432,29 @@ pub enum Command {
         /// Output directory for extracted sample WAVs
         #[arg(short, long, value_name = "DIR", default_value = ".")]
         output: PathBuf,
+
+        /// Also emit DAW-ready .sfz instrument mappings alongside ripped WAVs
+        #[arg(long)]
+        sfz: bool,
+    },
+
+    /// Dump tracker pattern rows to stdout as plain text or JSON
+    DumpPatterns {
+        /// Input tracker module file
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+
+        /// Restrict output to a single order index (0-based)
+        #[arg(long, value_name = "INDEX")]
+        order: Option<usize>,
+
+        /// Tracker decoder engine
+        #[arg(long, value_enum)]
+        tracker_engine: Option<TrackerEngineArg>,
+
+        /// Output machine-readable JSON
+        #[arg(long)]
+        json: bool,
     },
 
     /// Generate shell completion scripts
@@ -497,6 +536,87 @@ pub enum Command {
         json: bool,
     },
 
+    /// Stream playback status updates as they change (ideal for status bars and overlays)
+    Watch {
+        /// Output newline-delimited JSON objects
+        #[arg(long)]
+        json: bool,
+
+        /// Poll interval in milliseconds (50..=5000, default 200)
+        #[arg(long, default_value_t = 200, value_parser = clap::value_parser!(u64).range(50..=5000))]
+        interval_ms: u64,
+    },
+
+    /// Null-test two tracker engines in lockstep (A - B divergence metrics and optional diff WAV)
+    Diff {
+        /// Input tracker module file
+        file: PathBuf,
+
+        /// Engine A (default: openmpt)
+        #[arg(long, value_enum, default_value_t = TrackerEngineArg::Openmpt)]
+        engine_a: TrackerEngineArg,
+
+        /// Engine B (default: libxmp)
+        #[arg(long, value_enum, default_value_t = TrackerEngineArg::Libxmp)]
+        engine_b: TrackerEngineArg,
+
+        /// Maximum duration in seconds to compare (default: 30)
+        #[arg(long, default_value_t = 30.0)]
+        seconds: f64,
+
+        /// Sample rate in Hz (default: 48000)
+        #[arg(long, default_value_t = 48_000)]
+        sample_rate: u32,
+
+        /// Optional output WAV path for the (A - B) difference signal
+        #[arg(short, long, value_name = "WAV")]
+        output: Option<PathBuf>,
+
+        /// Emit machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Export a tracker module's pattern note data to a Standard MIDI File (.mid Type-1)
+    ExportMidi {
+        /// Input tracker module file
+        file: PathBuf,
+
+        /// Output .mid file path
+        #[arg(short, long, value_name = "MID")]
+        output: PathBuf,
+
+        /// Tracker engine used to parse patterns
+        #[arg(long, value_enum)]
+        tracker_engine: Option<TrackerEngineArg>,
+    },
+
+    /// Render a headless oscilloscope/spectrum video (.mp4/.mkv) piped through ffmpeg
+    RenderVideo {
+        /// Input tracker, MIDI, or chiptune file
+        file: PathBuf,
+
+        /// Output video file path (e.g. out.mp4)
+        #[arg(short, long, value_name = "VIDEO")]
+        output: PathBuf,
+
+        /// Video width in pixels (default: 1280)
+        #[arg(long, default_value_t = 1280)]
+        width: u32,
+
+        /// Video height in pixels (default: 720)
+        #[arg(long, default_value_t = 720)]
+        height: u32,
+
+        /// Video framerate (default: 60)
+        #[arg(long, default_value_t = 60)]
+        fps: u32,
+
+        /// Optional max duration in seconds
+        #[arg(long)]
+        seconds: Option<f64>,
+    },
+
     /// Quit the active ModTrak instance cleanly
     Quit,
 }
@@ -551,6 +671,35 @@ pub enum PlaylistCommand {
         /// Overwrite an existing destination file
         #[arg(long)]
         overwrite: bool,
+    },
+    /// Render a saved playlist into a single gapless mixtape audio file with a .cue sheet
+    Render {
+        /// Saved playlist name
+        name: String,
+        /// Output audio file path (.wav, .flac, .ogg, .opus)
+        #[arg(short, long, value_name = "OUTPUT")]
+        output: PathBuf,
+        /// Companion .cue sheet path (defaults to <output>.cue)
+        #[arg(long, value_name = "CUE")]
+        cue: Option<PathBuf>,
+        /// Output format override
+        #[arg(long, value_enum)]
+        format: Option<ExportFormatArg>,
+        /// Sample rate in Hz (16000..=192000)
+        #[arg(long, default_value_t = 48_000, value_parser = clap::value_parser!(u32).range(16_000..=192_000))]
+        sample_rate: u32,
+        /// SoundFont (.sf2/.sf3) path for MIDI tracks
+        #[arg(short, long, value_name = "PATH", env = "MODTRAK_SOUNDFONT")]
+        soundfont: Option<PathBuf>,
+        /// Tracker decoder engine
+        #[arg(long, value_enum)]
+        tracker_engine: Option<TrackerEngineArg>,
+        /// MIDI synthesizer engine
+        #[arg(long, value_enum)]
+        midi_engine: Option<MidiEngineArg>,
+        /// Built-in OPL3 FM bank index
+        #[arg(long)]
+        opl_bank: Option<u16>,
     },
 }
 
@@ -671,6 +820,10 @@ pub struct LaunchArgs {
     /// Do not write settings.toml or data.db changes to disk
     #[arg(long)]
     pub no_save: bool,
+
+    /// Start in compact 3-5 line mini-player mode
+    #[arg(long)]
+    pub mini: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -703,6 +856,7 @@ pub struct StartupOptions {
     pub midi_in: Option<String>,
     pub opl_bank: Option<u16>,
     pub no_save: bool,
+    pub mini: bool,
 }
 
 impl From<LaunchArgs> for StartupOptions {
@@ -743,6 +897,7 @@ impl From<LaunchArgs> for StartupOptions {
             midi_in: args.midi_in,
             opl_bank: args.opl_bank,
             no_save: args.no_save,
+            mini: args.mini,
         }
     }
 }

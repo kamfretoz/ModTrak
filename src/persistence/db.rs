@@ -22,8 +22,8 @@ use super::{
     validate_playlist_name,
 };
 
-pub const DATA_SCHEMA_VERSION: u32 = 2;
-pub const CACHE_SCHEMA_VERSION: u32 = 5;
+pub const DATA_SCHEMA_VERSION: u32 = 3;
+pub const CACHE_SCHEMA_VERSION: u32 = 6;
 pub const SCHEMA_VERSION: u32 = DATA_SCHEMA_VERSION;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -160,6 +160,17 @@ ALTER TABLE track_user_data ADD COLUMN preferred_engine TEXT;
 PRAGMA user_version = 2;
 ";
 
+const DATA_MIGRATE_V2_TO_V3: &str = "
+ALTER TABLE track_user_data ADD COLUMN play_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE track_user_data ADD COLUMN tags TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS smart_playlists (
+    name TEXT PRIMARY KEY,
+    query TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+PRAGMA user_version = 3;
+";
+
 const CACHE_SCHEMA_V1: &str = "
 CREATE TABLE IF NOT EXISTS library_tracks (
     path_bytes BLOB PRIMARY KEY,
@@ -223,6 +234,18 @@ DROP TABLE IF EXISTS archive_sync_state;
 DROP TABLE IF EXISTS hvsc_songlengths;
 
 PRAGMA user_version = 5;
+";
+
+const CACHE_MIGRATE_V5_TO_V6: &str = "
+ALTER TABLE library_tracks ADD COLUMN search_text TEXT NOT NULL DEFAULT '';
+CREATE VIRTUAL TABLE IF NOT EXISTS library_tracks_fts USING fts5(
+    title,
+    format,
+    search_text,
+    content='library_tracks',
+    content_rowid='rowid'
+);
+PRAGMA user_version = 6;
 ";
 
 pub(crate) fn check_target_regular_or_missing(path: &Path) -> Result<bool, Error> {
@@ -508,15 +531,22 @@ pub struct DataDb {
 impl DataDb {
     /// Opens (or initializes) `data.db` at `path`, enforcing WAL mode and schema version checks.
     pub fn open(path: &Path) -> Result<Self, Error> {
-        let (conn, version) = open_connection(path, DATA_SCHEMA_VERSION)?;
+        let (conn, mut version) = open_connection(path, DATA_SCHEMA_VERSION)?;
         if version == 0 {
             let tx = conn.unchecked_transaction()?;
             tx.execute_batch(DATA_SCHEMA_V1)?;
-            tx.execute_batch(DATA_MIGRATE_V1_TO_V2)?;
             tx.commit()?;
-        } else if version == 1 {
+            version = 1;
+        }
+        if version == 1 {
             let tx = conn.unchecked_transaction()?;
             tx.execute_batch(DATA_MIGRATE_V1_TO_V2)?;
+            tx.commit()?;
+            version = 2;
+        }
+        if version == 2 {
+            let tx = conn.unchecked_transaction()?;
+            tx.execute_batch(DATA_MIGRATE_V2_TO_V3)?;
             tx.commit()?;
         }
         ensure_track_overrides_column(&conn)?;
@@ -934,7 +964,7 @@ impl DataDb {
         Ok(())
     }
 
-    /// Updates a track's `last_played_secs` timestamp.
+    /// Updates a track's `last_played_secs` timestamp and increments its `play_count`.
     pub fn set_track_last_played(
         &mut self,
         path: &Path,
@@ -943,10 +973,36 @@ impl DataDb {
         let path_bytes = encode_host_path(path);
         let secs = i64::try_from(last_played_secs).unwrap_or(i64::MAX);
         self.conn.execute(
-            "INSERT INTO track_user_data (path_bytes, favorite, last_played_secs)
-             VALUES (?1, 0, ?2)
-             ON CONFLICT(path_bytes) DO UPDATE SET last_played_secs = excluded.last_played_secs",
+            "INSERT INTO track_user_data (path_bytes, favorite, last_played_secs, play_count)
+             VALUES (?1, 0, ?2, 1)
+             ON CONFLICT(path_bytes) DO UPDATE SET
+               last_played_secs = excluded.last_played_secs,
+               play_count = track_user_data.play_count + 1",
             params![path_bytes, secs],
+        )?;
+        Ok(())
+    }
+
+    /// Sets comma-separated user `#tags` for a track.
+    pub fn set_track_tags(&mut self, path: &Path, tags: &str) -> Result<(), Error> {
+        let path_bytes = encode_host_path(path);
+        self.conn.execute(
+            "INSERT INTO track_user_data (path_bytes, favorite, last_played_secs, tags)
+             VALUES (?1, 0, 0, ?2)
+             ON CONFLICT(path_bytes) DO UPDATE SET tags = excluded.tags",
+            params![path_bytes, tags.trim()],
+        )?;
+        Ok(())
+    }
+
+    /// Saves or updates a named smart playlist query (e.g. `fmt:xm fav:yes`).
+    pub fn save_smart_playlist(&mut self, name: &str, query: &str) -> Result<(), Error> {
+        validate_playlist_name(name)?;
+        self.conn.execute(
+            "INSERT INTO smart_playlists (name, query, updated_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(name) DO UPDATE SET query = excluded.query, updated_at = excluded.updated_at",
+            params![name, query.trim(), unix_now_secs()],
         )?;
         Ok(())
     }
@@ -1183,6 +1239,12 @@ impl CacheDb {
         if version == 4 {
             let tx = conn.unchecked_transaction()?;
             tx.execute_batch(CACHE_MIGRATE_V4_TO_V5)?;
+            tx.commit()?;
+            version = 5;
+        }
+        if version == 5 {
+            let tx = conn.unchecked_transaction()?;
+            tx.execute_batch(CACHE_MIGRATE_V5_TO_V6)?;
             tx.commit()?;
         }
         Ok(Self { conn })

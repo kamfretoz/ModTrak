@@ -61,6 +61,7 @@ pub fn execute(command: Command) -> anyhow::Result<()> {
             tracker_engine,
             midi_engine,
             opl_bank,
+            opl_bank_file,
             sample_rate,
             json,
         } => {
@@ -71,12 +72,19 @@ pub fn execute(command: Command) -> anyhow::Result<()> {
                     .and_then(|np| np.on_host(None).ok().flatten())
                     .filter(|p| p.is_file())
             });
+            let custom_opl = opl_bank_file.or_else(|| {
+                cfg.custom_opl_bank
+                    .as_ref()
+                    .and_then(|np| np.on_host(None).ok().flatten())
+                    .filter(|p| p.is_file())
+            });
             cmd_probe(
                 &file,
                 sf.as_deref(),
                 tracker_engine.map_or(cfg.tracker_engine, Into::into),
                 midi_engine.map_or(cfg.midi_engine, Into::into),
                 opl_bank.unwrap_or(cfg.opl_bank),
+                custom_opl.as_deref(),
                 sample_rate,
                 json,
             )
@@ -93,8 +101,11 @@ pub fn execute(command: Command) -> anyhow::Result<()> {
             tracker_engine,
             midi_engine,
             opl_bank,
+            opl_bank_file,
             sample_rate,
             subsong,
+            all_subsongs,
+            mute_mask,
             bit_depth,
             format,
             quality,
@@ -113,7 +124,18 @@ pub fn execute(command: Command) -> anyhow::Result<()> {
                     .and_then(|np| np.on_host(None).ok().flatten())
                     .filter(|p| p.is_file())
             });
+            let custom_opl = opl_bank_file.or_else(|| {
+                cfg.custom_opl_bank
+                    .as_ref()
+                    .and_then(|np| np.on_host(None).ok().flatten())
+                    .filter(|p| p.is_file())
+            });
             let parsed_range = order_range.as_deref().map(parse_order_range).transpose()?;
+            let parsed_mute_mask = mute_mask
+                .as_deref()
+                .map(parse_mute_mask)
+                .transpose()?
+                .unwrap_or(0);
             let mut dsp = cfg.tracker_dsp;
             if let Some(sep) = stereo_separation {
                 dsp.stereo_separation = sep;
@@ -146,8 +168,11 @@ pub fn execute(command: Command) -> anyhow::Result<()> {
                 tracker_engine: tracker_engine.map_or(cfg.tracker_engine, Into::into),
                 midi_engine: midi_engine.map_or(cfg.midi_engine, Into::into),
                 opl_bank: opl_bank.unwrap_or(cfg.opl_bank),
+                custom_opl_bank: custom_opl,
                 sample_rate,
                 subsong,
+                all_subsongs,
+                mute_mask: parsed_mute_mask,
                 bit_depth: resolved_format.as_bit_depth(),
                 max_duration,
                 stems,
@@ -170,14 +195,28 @@ pub fn execute(command: Command) -> anyhow::Result<()> {
                 cmd_render(&single)
             }
         }
-        Command::Rip { input, output } => {
-            let written = crate::audio::export::rip_module_samples(&input, &output)?;
+        Command::Rip { input, output, sfz } => {
+            let written = crate::audio::export::rip_module_samples_with_sfz(&input, &output, sfz)?;
             println!(
-                "Extracted {} sample WAV(s) to {}",
+                "Extracted {} file(s) to {}",
                 written.len(),
                 output.display()
             );
             Ok(())
+        }
+        Command::DumpPatterns {
+            file,
+            order,
+            tracker_engine,
+            json,
+        } => {
+            let cfg = load_cli_settings_defaults();
+            cmd_dump_patterns(
+                &file,
+                order,
+                tracker_engine.map_or(cfg.tracker_engine, Into::into),
+                json,
+            )
         }
         Command::Completions { shell } => {
             cmd_completions(shell);
@@ -203,6 +242,44 @@ pub fn execute(command: Command) -> anyhow::Result<()> {
             send_remote(IpcCommand::Enqueue(resolved))
         }
         Command::Status { json } => send_remote(IpcCommand::Status { json }),
+        Command::Watch { json, interval_ms } => cmd_watch(json, interval_ms),
+        Command::Diff {
+            file,
+            engine_a,
+            engine_b,
+            seconds,
+            sample_rate,
+            output,
+            json,
+        } => cmd_diff(
+            &file,
+            engine_a.into(),
+            engine_b.into(),
+            seconds,
+            sample_rate,
+            output.as_deref(),
+            json,
+        ),
+        Command::ExportMidi {
+            file,
+            output,
+            tracker_engine,
+        } => {
+            let cfg = load_cli_settings_defaults();
+            cmd_export_midi(
+                &file,
+                &output,
+                tracker_engine.map_or(cfg.tracker_engine, Into::into),
+            )
+        }
+        Command::RenderVideo {
+            file,
+            output,
+            width,
+            height,
+            fps,
+            seconds,
+        } => cmd_render_video(&file, &output, width, height, fps, seconds),
         Command::Quit => send_remote(IpcCommand::Quit),
     }
 }
@@ -211,6 +288,33 @@ fn send_remote(cmd: IpcCommand) -> anyhow::Result<()> {
     let reply = ipc::send_command(&cmd).map_err(io::Error::other)?;
     if !reply.is_empty() {
         println!("{reply}");
+    }
+    Ok(())
+}
+
+fn cmd_watch(json: bool, interval_ms: u64) -> anyhow::Result<()> {
+    use std::io::Write as _;
+    let mut last_payload: Option<String> = None;
+    let sleep_dur = std::time::Duration::from_millis(interval_ms.clamp(50, 5000));
+    let mut stdout = io::stdout().lock();
+    loop {
+        match ipc::send_command(&IpcCommand::Status { json }) {
+            Ok(reply) => {
+                if last_payload.as_deref() != Some(reply.as_str()) {
+                    if writeln!(stdout, "{reply}").is_err() || stdout.flush().is_err() {
+                        break;
+                    }
+                    last_payload = Some(reply);
+                }
+            }
+            Err(_) => {
+                if last_payload.is_some() {
+                    break;
+                }
+                return Err(io::Error::other("no active ModTrak instance").into());
+            }
+        }
+        std::thread::sleep(sleep_dur);
     }
     Ok(())
 }
@@ -772,12 +876,14 @@ fn cmd_info(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn cmd_probe(
     path: &Path,
     soundfont: Option<&Path>,
     tracker_engine: TrackerEngineChoice,
     midi_engine: MidiEngineChoice,
     opl_bank: u16,
+    custom_opl_bank: Option<&Path>,
     sample_rate: u32,
     json: bool,
 ) -> anyhow::Result<()> {
@@ -821,7 +927,14 @@ fn cmd_probe(
         return Ok(());
     }
     if is_midi_extension(path) {
-        let mut playback = open_cli_midi(path, soundfont, midi_engine, opl_bank, sample_rate)?;
+        let mut playback = open_cli_midi(
+            path,
+            soundfont,
+            midi_engine,
+            opl_bank,
+            custom_opl_bank,
+            sample_rate,
+        )?;
         let engine_label = playback.backend_id().label();
         let duration = playback.duration_seconds();
         let (mut left, mut right) = ([0.0_f32; 1024], [0.0_f32; 1024]);
@@ -1031,6 +1144,76 @@ fn cmd_playlist(action: PlaylistCommand) -> anyhow::Result<()> {
                 output.display()
             );
         }
+        PlaylistCommand::Render {
+            name,
+            output,
+            cue,
+            format,
+            sample_rate,
+            soundfont,
+            tracker_engine,
+            midi_engine,
+            opl_bank,
+        } => {
+            let cfg = load_cli_settings_defaults();
+            let loaded = persistence::load_playlist(&data_dir, &name)?;
+            let tracks: Vec<(PathBuf, String)> = loaded
+                .queue
+                .entries()
+                .iter()
+                .filter(|e| !e.path.as_os_str().is_empty())
+                .map(|e| (e.path.clone(), e.title.clone()))
+                .collect();
+            let sf = soundfont.or_else(|| {
+                cfg.soundfont
+                    .as_ref()
+                    .and_then(|np| np.on_host(None).ok().flatten())
+                    .filter(|p| p.is_file())
+            });
+            let custom_opl = cfg
+                .custom_opl_bank
+                .as_ref()
+                .and_then(|np| np.on_host(None).ok().flatten())
+                .filter(|p| p.is_file());
+            let resolved_format = format
+                .map(ExportFormat::from)
+                .or_else(|| ExportFormat::from_extension(&output))
+                .unwrap_or(ExportFormat::Wav16);
+            let cue_path = cue.unwrap_or_else(|| output.with_extension("cue"));
+            let template = WavExportConfig {
+                input: PathBuf::new(),
+                output: output.clone(),
+                soundfont: sf,
+                tracker_engine: tracker_engine.map_or(cfg.tracker_engine, Into::into),
+                midi_engine: midi_engine.map_or(cfg.midi_engine, Into::into),
+                opl_bank: opl_bank.unwrap_or(cfg.opl_bank),
+                custom_opl_bank: custom_opl,
+                sample_rate,
+                subsong: 0,
+                all_subsongs: false,
+                mute_mask: 0,
+                bit_depth: resolved_format.as_bit_depth(),
+                max_duration: None,
+                stems: false,
+                order_range: None,
+                loop_count: 0,
+                fadeout_secs: None,
+                dsp: Some(cfg.tracker_dsp),
+                format: Some(resolved_format),
+                vorbis_quality: None,
+                opus_bitrate_kbps: None,
+            };
+            let summary =
+                crate::audio::export::export_playlist_mixtape(&name, &tracks, &template, &cue_path)?;
+            println!(
+                "Rendered mixtape '{}' ({} tracks, {:.1}s) -> {} + {}",
+                name,
+                tracks.len(),
+                summary.total_frames as f64 / f64::from(summary.sample_rate.max(1)),
+                output.display(),
+                cue_path.display()
+            );
+        }
     }
     Ok(())
 }
@@ -1138,4 +1321,603 @@ fn cmd_devices(json: bool) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+fn parse_mute_mask(raw: &str) -> anyhow::Result<u64> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(0);
+    }
+    if let Some(hex) = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+    {
+        return u64::from_str_radix(hex, 16)
+            .map_err(|_| anyhow::anyhow!("invalid hex mute mask '{raw}'"));
+    }
+    let mut mask = 0_u64;
+    for part in trimmed.split(',') {
+        let p = part.trim();
+        if p.is_empty() {
+            continue;
+        }
+        let ch: usize = p
+            .parse()
+            .map_err(|_| anyhow::anyhow!("invalid channel number '{p}' in mute mask '{raw}'"))?;
+        if ch == 0 || ch > 64 {
+            anyhow::bail!("channel {ch} out of range 1..=64 in mute mask '{raw}'");
+        }
+        mask |= 1_u64 << (ch - 1);
+    }
+    Ok(mask)
+}
+
+fn cmd_dump_patterns(
+    path: &Path,
+    only_order: Option<usize>,
+    tracker_engine: TrackerEngineChoice,
+    json: bool,
+) -> anyhow::Result<()> {
+    let mut song = Tracker::load_with_engine(path, 48_000, tracker_engine)?;
+    let meta = song.metadata().clone();
+    let total_orders = meta.orders;
+    if let Some(ord) = only_order
+        && ord >= total_orders
+    {
+        anyhow::bail!(
+            "order {ord} out of range (module has {total_orders} order(s))"
+        );
+    }
+    let order_range = match only_order {
+        Some(ord) => ord..ord + 1,
+        None => 0..total_orders,
+    };
+
+    // Scan order table for diagnostics: unused patterns & restart/loop hints.
+    let mut used_patterns = std::collections::BTreeSet::new();
+    for ord in 0..total_orders {
+        let vp = song.viewport(
+            crate::audio::tracker::TrackerRequest {
+                order: ord,
+                raw_pattern: None,
+                order_start: ord,
+                order_len: 1,
+                first_row: 0,
+                rows: 0,
+                first_channel: 0,
+                channels: 0,
+                globals: false,
+            },
+            1,
+        );
+        if let Some(pat) = vp.orders.first().and_then(|o| o.pattern) {
+            used_patterns.insert(pat);
+        }
+    }
+    let unused_patterns: Vec<usize> = (0..meta.patterns)
+        .filter(|p| !used_patterns.contains(p))
+        .collect();
+
+    if json {
+        let mut order_entries = Vec::new();
+        for ord in order_range {
+            let vp = song.viewport(
+                crate::audio::tracker::TrackerRequest {
+                    order: ord,
+                    raw_pattern: None,
+                    order_start: ord,
+                    order_len: 1,
+                    first_row: 0,
+                    rows: 1024,
+                    first_channel: 0,
+                    channels: meta.channels.min(64),
+                    globals: true,
+                },
+                1,
+            );
+            let pat_id = vp.orders.first().and_then(|o| o.pattern);
+            let rows_json: Vec<String> = vp
+                .rows
+                .iter()
+                .map(|r| {
+                    let cells: Vec<String> = r.cells.iter().map(|c| json_str(c)).collect();
+                    format!(
+                        "{{\"row\":{},\"globals\":{},\"cells\":[{}]}}",
+                        r.row,
+                        json_str(&r.globals),
+                        cells.join(",")
+                    )
+                })
+                .collect();
+            let pat_str = pat_id.map_or_else(|| "null".to_owned(), |p| p.to_string());
+            order_entries.push(format!(
+                "{{\"order\":{ord},\"pattern\":{pat_str},\"rows\":[{}]}}",
+                rows_json.join(",")
+            ));
+        }
+        let unused_json: Vec<String> = unused_patterns.iter().map(usize::to_string).collect();
+        let restart_json = meta
+            .extra
+            .restart_position
+            .map_or_else(|| "null".to_owned(), |r| r.to_string());
+        println!(
+            "{{\"title\":{},\"format\":{},\"channels\":{},\"orders\":{},\"patterns\":{},\"restart_order\":{restart_json},\"unused_patterns\":[{}],\"dump\":[{}]}}",
+            json_str(&meta.title),
+            json_str(&meta.format),
+            meta.channels,
+            meta.orders,
+            meta.patterns,
+            unused_json.join(","),
+            order_entries.join(","),
+        );
+        return Ok(());
+    }
+
+    println!(
+        "# {} ({}, {} ch, {} orders, {} patterns)",
+        meta.title, meta.format, meta.channels, meta.orders, meta.patterns
+    );
+    if !unused_patterns.is_empty() {
+        let list: Vec<String> = unused_patterns.iter().map(|p| format!("{p:02}")).collect();
+        println!(
+            "# Diagnostics: {} unused pattern(s): {}",
+            unused_patterns.len(),
+            list.join(", ")
+        );
+    }
+    if let Some(restart) = meta.extra.restart_position {
+        println!("# Loop restart order: {restart:02}");
+    }
+    for ord in order_range {
+        let vp = song.viewport(
+            crate::audio::tracker::TrackerRequest {
+                order: ord,
+                raw_pattern: None,
+                order_start: ord,
+                order_len: 1,
+                first_row: 0,
+                rows: 1024,
+                first_channel: 0,
+                channels: meta.channels.min(64),
+                globals: true,
+            },
+            1,
+        );
+        let pat_id = vp
+            .orders
+            .first()
+            .and_then(|o| o.pattern)
+            .map_or_else(|| "--".to_owned(), |p| format!("{p:02}"));
+        let pat_name = vp
+            .orders
+            .first()
+            .and_then(|o| o.pattern)
+            .and_then(|p| meta.pattern_names.get(p))
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map_or_else(String::new, |n| format!(" \"{n}\""));
+        println!("\n=== Order {ord:02} / Pattern {pat_id}{pat_name} ===");
+        for r in &vp.rows {
+            let mut line = format!("{:03} | ", r.row);
+            for (idx, cell) in r.cells.iter().enumerate() {
+                if idx > 0 {
+                    line.push_str(" | ");
+                }
+                line.push_str(cell);
+            }
+            if !r.globals.is_empty() {
+                let _ = write!(line, "  [{}]", r.globals);
+            }
+            println!("{line}");
+        }
+    }
+    Ok(())
+}
+
+fn cmd_diff(
+    file: &Path,
+    engine_a: TrackerEngineChoice,
+    engine_b: TrackerEngineChoice,
+    seconds: f64,
+    sample_rate: u32,
+    output: Option<&Path>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let bytes = read::read_bounded_regular(file, TRACKER_LIMIT)?;
+    let fname = file.file_name().and_then(|s| s.to_str());
+    let depacked = registry::depack_module_bytes(&bytes, fname, TRACKER_LIMIT as usize);
+    let raw = depacked.as_deref().unwrap_or(&bytes);
+
+    let mut dec_a = Tracker::load_bytes_with_engine(raw, fname, sample_rate, engine_a)?;
+    let mut dec_b = Tracker::load_bytes_with_engine(raw, fname, sample_rate, engine_b)?;
+
+    let max_frames = (seconds.clamp(0.1, 600.0) * f64::from(sample_rate)).round() as u64;
+    let mut la = [0.0_f32; CHUNK_FRAMES];
+    let mut ra = [0.0_f32; CHUNK_FRAMES];
+    let mut lb = [0.0_f32; CHUNK_FRAMES];
+    let mut rb = [0.0_f32; CHUNK_FRAMES];
+
+    let diff_wav: Option<crate::audio::export::LiveRecorder> = if let Some(out_path) = output {
+        Some(crate::audio::export::LiveRecorder::start(
+            out_path.to_path_buf(),
+            sample_rate,
+        )?)
+    } else {
+        None
+    };
+
+    let mut total_frames = 0u64;
+    let mut peak_diff = 0.0_f64;
+    let mut sum_sq_diff = 0.0_f64;
+    let mut dl = [0.0_f32; CHUNK_FRAMES];
+    let mut dr = [0.0_f32; CHUNK_FRAMES];
+
+    while total_frames < max_frames {
+        let na = dec_a.render(&mut la, &mut ra);
+        let nb = dec_b.render(&mut lb, &mut rb);
+        let n = na.max(nb).min((max_frames - total_frames) as usize);
+        if n == 0 {
+            break;
+        }
+        for i in 0..n {
+            let va_l = if i < na { la[i] } else { 0.0 };
+            let va_r = if i < na { ra[i] } else { 0.0 };
+            let vb_l = if i < nb { lb[i] } else { 0.0 };
+            let vb_r = if i < nb { rb[i] } else { 0.0 };
+            let diff_l = va_l - vb_l;
+            let diff_r = va_r - vb_r;
+            dl[i] = diff_l;
+            dr[i] = diff_r;
+            let abs_l = f64::from(diff_l.abs());
+            let abs_r = f64::from(diff_r.abs());
+            peak_diff = peak_diff.max(abs_l).max(abs_r);
+            sum_sq_diff += abs_l * abs_l + abs_r * abs_r;
+        }
+        if let Some(ref rec) = diff_wav {
+            rec.push_planar(&dl[..n], &dr[..n]);
+        }
+        total_frames += n as u64;
+    }
+
+    if let Some(rec) = diff_wav {
+        rec.finish()?;
+    }
+
+    let rms_diff = if total_frames > 0 {
+        (sum_sq_diff / (2.0 * total_frames as f64)).sqrt()
+    } else {
+        0.0
+    };
+    let peak_db = if peak_diff > 1e-12 {
+        20.0 * peak_diff.log10()
+    } else {
+        -120.0
+    };
+    let rms_db = if rms_diff > 1e-12 {
+        20.0 * rms_diff.log10()
+    } else {
+        -120.0
+    };
+    let bit_exact = peak_diff < 1e-6;
+
+    if json {
+        println!(
+            "{{\"engine_a\":{},\"engine_b\":{},\"frames\":{},\"sample_rate\":{},\"peak_diff\":{:.6},\"peak_db\":{:.2},\"rms_db\":{:.2},\"bit_exact\":{}}}",
+            json_str(engine_a.label()),
+            json_str(engine_b.label()),
+            total_frames,
+            sample_rate,
+            peak_diff,
+            peak_db,
+            rms_db,
+            bit_exact,
+        );
+    } else {
+        println!(
+            "Null-test {} vs {} ({total_frames} frames @ {sample_rate} Hz)",
+            engine_a.label(),
+            engine_b.label()
+        );
+        println!("  Peak divergence : {peak_db:+.2} dBFS ({peak_diff:.6})");
+        println!("  RMS  divergence : {rms_db:+.2} dBFS");
+        println!(
+            "  Verdict         : {}",
+            if bit_exact {
+                "Bit-exact match"
+            } else {
+                "Engines diverge"
+            }
+        );
+        if let Some(out) = output {
+            println!("  Diff WAV saved  : {}", out.display());
+        }
+    }
+    Ok(())
+}
+
+fn cmd_export_midi(
+    file: &Path,
+    output: &Path,
+    engine: TrackerEngineChoice,
+) -> anyhow::Result<()> {
+    use modtrak_audio_core::midi_export::{
+        MidiNoteEvent, MidiTrackExport, build_smf_type1, parse_tracker_note_to_midi,
+        write_smf_file,
+    };
+
+    let bytes = read::read_bounded_regular(file, TRACKER_LIMIT)?;
+    let fname = file.file_name().and_then(|s| s.to_str());
+    let depacked = registry::depack_module_bytes(&bytes, fname, TRACKER_LIMIT as usize);
+    let raw = depacked.as_deref().unwrap_or(&bytes);
+
+    let mut song = Tracker::load_bytes_with_engine(raw, fname, 48_000, engine)?;
+    let meta = song.metadata().clone();
+    let ch_count = meta.channels.min(64);
+    let tpqn: u16 = 480;
+    let ticks_per_row: u32 = u32::from(tpqn) / 4;
+    let bpm = meta.extra.initial_tempo.unwrap_or(125);
+
+    let mut tracks: Vec<MidiTrackExport> = (0..ch_count)
+        .map(|ch| MidiTrackExport {
+            name: meta
+                .channel_names
+                .get(ch)
+                .filter(|s| !s.trim().is_empty())
+                .cloned()
+                .unwrap_or_else(|| format!("Ch {:02}", ch + 1)),
+            channel: (ch % 16) as u8,
+            program: None,
+            notes: Vec::new(),
+        })
+        .collect();
+
+    let mut active_note: Vec<Option<(u32, u8)>> = vec![None; ch_count];
+    let mut cur_tick: u32 = 0;
+
+    for ord in 0..meta.orders {
+        let vp = song.viewport(
+            crate::audio::tracker::TrackerRequest {
+                order: ord,
+                raw_pattern: None,
+                order_start: ord,
+                order_len: 1,
+                first_row: 0,
+                rows: 1024,
+                first_channel: 0,
+                channels: ch_count,
+                globals: false,
+            },
+            1,
+        );
+        for row in &vp.rows {
+            for (ch, cell) in row.cells.iter().enumerate().take(ch_count) {
+                let prefix = cell.get(..3).unwrap_or("");
+                let is_off = matches!(prefix, "===" | "^^^" | "~~~");
+                if is_off {
+                    if let Some((start_tick, pitch)) = active_note[ch].take() {
+                        tracks[ch].notes.push(MidiNoteEvent {
+                            tick: start_tick,
+                            duration_ticks: cur_tick.saturating_sub(start_tick).max(ticks_per_row),
+                            channel: (ch % 16) as u8,
+                            pitch,
+                            velocity: 100,
+                        });
+                    }
+                } else if let Some(pitch) = parse_tracker_note_to_midi(prefix) {
+                    if let Some((start_tick, prev_pitch)) = active_note[ch].take() {
+                        tracks[ch].notes.push(MidiNoteEvent {
+                            tick: start_tick,
+                            duration_ticks: cur_tick.saturating_sub(start_tick).max(1),
+                            channel: (ch % 16) as u8,
+                            pitch: prev_pitch,
+                            velocity: 100,
+                        });
+                    }
+                    active_note[ch] = Some((cur_tick, pitch));
+                }
+            }
+            cur_tick = cur_tick.saturating_add(ticks_per_row);
+        }
+    }
+    for (ch, slot) in active_note.into_iter().enumerate() {
+        if let Some((start_tick, pitch)) = slot {
+            tracks[ch].notes.push(MidiNoteEvent {
+                tick: start_tick,
+                duration_ticks: cur_tick.saturating_sub(start_tick).max(ticks_per_row),
+                channel: (ch % 16) as u8,
+                pitch,
+                velocity: 100,
+            });
+        }
+    }
+
+    let non_empty: Vec<MidiTrackExport> = tracks
+        .into_iter()
+        .filter(|t| !t.notes.is_empty())
+        .collect();
+    let total_notes: usize = non_empty.iter().map(|t| t.notes.len()).sum();
+    let smf = build_smf_type1(&meta.title, bpm, tpqn, &non_empty);
+    write_smf_file(output, &smf)?;
+    println!(
+        "Exported {} ({} tracks, {} notes) -> {}",
+        meta.title,
+        non_empty.len(),
+        total_notes,
+        output.display()
+    );
+    Ok(())
+}
+
+fn cmd_render_video(
+    file: &Path,
+    output: &Path,
+    width: u32,
+    height: u32,
+    fps: u32,
+    max_seconds: Option<f64>,
+) -> anyhow::Result<()> {
+    use std::io::Write as _;
+    use std::process::{Command as ProcCommand, Stdio};
+
+    let width = width.clamp(320, 3840) & !1;
+    let height = height.clamp(240, 2160) & !1;
+    let fps = fps.clamp(15, 120);
+    let sample_rate = 48_000u32;
+
+    if ProcCommand::new("ffmpeg")
+        .arg("-version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_err()
+    {
+        anyhow::bail!("ffmpeg not found on PATH; install ffmpeg to use `modtrak render-video`");
+    }
+
+    let tmp_wav = std::env::temp_dir().join(format!(
+        "modtrak-vid-{}.wav",
+        std::process::id()
+    ));
+    let wav_cfg = WavExportConfig {
+        input: file.to_path_buf(),
+        output: tmp_wav.clone(),
+        soundfont: None,
+        tracker_engine: TrackerEngineChoice::default(),
+        midi_engine: MidiEngineChoice::default(),
+        opl_bank: 0,
+        custom_opl_bank: None,
+        sample_rate,
+        subsong: 0,
+        all_subsongs: false,
+        mute_mask: 0,
+        bit_depth: WavBitDepth::Pcm16,
+        max_duration: max_seconds,
+        stems: false,
+        order_range: None,
+        loop_count: 1,
+        fadeout_secs: None,
+        dsp: None,
+        format: Some(ExportFormat::Wav16),
+        vorbis_quality: None,
+        opus_bitrate_kbps: None,
+    };
+    let stats = export_wav(&wav_cfg, None, |_| {})?;
+
+    let wav_bytes = std::fs::read(&tmp_wav)?;
+    let pcm_start = wav_bytes
+        .windows(4)
+        .position(|w| w == b"data")
+        .map_or(44, |p| p + 8);
+    let pcm_bytes = wav_bytes.get(pcm_start..).unwrap_or(&[]);
+    let total_frames = pcm_bytes.len() / 4;
+    let total_video_frames = ((total_frames as f64 / f64::from(sample_rate)) * f64::from(fps))
+        .ceil()
+        .max(1.0) as usize;
+    let frames_per_tick = (sample_rate / fps).max(1) as usize;
+
+    let mut child = ProcCommand::new("ffmpeg")
+        .args([
+            "-y",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgba",
+            "-s",
+            &format!("{width}x{height}"),
+            "-r",
+            &fps.to_string(),
+            "-i",
+            "-",
+            "-i",
+            &tmp_wav.to_string_lossy(),
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-shortest",
+        ])
+        .arg(output)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| anyhow::anyhow!("failed to open ffmpeg stdin"))?;
+
+    let mut canvas = crate::ui::pixel_canvas::PixelCanvas::default();
+    let bg = crate::ui::pixel_canvas::Rgba::rgb([14, 18, 26]);
+    let grid_col = crate::ui::pixel_canvas::Rgba::rgb([36, 46, 62]);
+    let wave_l = crate::ui::pixel_canvas::Rgba::rgb([86, 211, 100]);
+    let wave_r = crate::ui::pixel_canvas::Rgba::rgb([88, 166, 255]);
+    let mid_l = (height / 3) as f32;
+    let mid_r = ((height * 2) / 3) as f32;
+    let amp = (height as f32) * 0.22;
+
+    for vf in 0..total_video_frames {
+        canvas.resize_clear(width, height, bg);
+        canvas.draw_hline(0, width as i32 - 1, mid_l as i32, grid_col);
+        canvas.draw_hline(0, width as i32 - 1, mid_r as i32, grid_col);
+
+        let start_sample = vf * frames_per_tick;
+        let window_len = frames_per_tick.clamp(64, 1024);
+        let mut prev_l: Option<(i32, i32)> = None;
+        let mut prev_r: Option<(i32, i32)> = None;
+        for col in 0..width {
+            let s_idx = start_sample + ((col as usize) * window_len) / (width as usize).max(1);
+            let byte_off = s_idx * 4;
+            let (sl, sr) = if byte_off + 4 <= pcm_bytes.len() {
+                let l = i16::from_le_bytes([pcm_bytes[byte_off], pcm_bytes[byte_off + 1]]);
+                let r = i16::from_le_bytes([pcm_bytes[byte_off + 2], pcm_bytes[byte_off + 3]]);
+                (f32::from(l) / 32768.0, f32::from(r) / 32768.0)
+            } else {
+                (0.0, 0.0)
+            };
+            let x = col as i32;
+            let yl = (mid_l - sl * amp).round() as i32;
+            let yr = (mid_r - sr * amp).round() as i32;
+            if let Some((_, py)) = prev_l {
+                canvas.draw_vline(x, py, yl, wave_l);
+            }
+            if let Some((_, py)) = prev_r {
+                canvas.draw_vline(x, py, yr, wave_r);
+            }
+            prev_l = Some((x, yl));
+            prev_r = Some((x, yr));
+        }
+        stdin.write_all(&canvas.data)?;
+    }
+    drop(stdin);
+    let status = child.wait()?;
+    let _ = std::fs::remove_file(&tmp_wav);
+    if !status.success() {
+        anyhow::bail!("ffmpeg exited with status {status}");
+    }
+    let dur_secs = stats.total_frames as f64 / f64::from(stats.sample_rate.max(1));
+    println!(
+        "Rendered {total_video_frames} video frames ({width}x{height} @ {fps} fps, {dur_secs:.1}s) -> {}",
+        output.display()
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_mute_mask_supports_hex_and_channel_lists() {
+        assert_eq!(parse_mute_mask("").unwrap_or(99), 0);
+        assert_eq!(parse_mute_mask("0x05").unwrap_or(0), 0b0101);
+        assert_eq!(parse_mute_mask("1,3,4").unwrap_or(0), 0b1101);
+        assert!(parse_mute_mask("0").is_err());
+        assert!(parse_mute_mask("65").is_err());
+        assert!(parse_mute_mask("0xZZ").is_err());
+    }
 }
