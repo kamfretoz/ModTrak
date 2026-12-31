@@ -251,69 +251,6 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
         return;
     }
     if key.kind == KeyEventKind::Press
-        && key.modifiers == KeyModifiers::CONTROL
-        && matches!(key.code, crossterm::event::KeyCode::Char('p' | 'P'))
-    {
-        app.open_command_palette();
-        return;
-    }
-    if key.kind == KeyEventKind::Press
-        && key.modifiers == KeyModifiers::CONTROL
-        && matches!(key.code, crossterm::event::KeyCode::Char('m' | 'M'))
-    {
-        app.mini_mode = !app.mini_mode;
-        return;
-    }
-    if key.kind == KeyEventKind::Press
-        && !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-        && matches!(key.code, crossterm::event::KeyCode::Char(':'))
-    {
-        app.open_command_palette();
-        return;
-    }
-    if key.kind == KeyEventKind::Press
-        && key.modifiers == KeyModifiers::ALT
-        && matches!(key.code, crossterm::event::KeyCode::Char('p' | 'P'))
-    {
-        app.export_vfd_snapshot();
-        return;
-    }
-    if key.kind == KeyEventKind::Press
-        && key.modifiers == KeyModifiers::ALT
-        && matches!(key.code, crossterm::event::KeyCode::Char('r' | 'R'))
-    {
-        app.toggle_live_recording();
-        return;
-    }
-    if key.kind == KeyEventKind::Press
-        && key.modifiers == KeyModifiers::ALT
-        && matches!(key.code, crossterm::event::KeyCode::Char('l' | 'L'))
-    {
-        app.play_feeling_lucky();
-        return;
-    }
-    if key.kind == KeyEventKind::Press
-        && key.modifiers == KeyModifiers::ALT
-        && matches!(key.code, crossterm::event::KeyCode::Char('d' | 'D'))
-    {
-        app.toggle_discovery_radio();
-        return;
-    }
-    if key.kind == KeyEventKind::Press
-        && key.modifiers == KeyModifiers::ALT
-        && matches!(key.code, crossterm::event::KeyCode::Char('k' | 'K'))
-    {
-        app.keep_discovery_track();
-        return;
-    }
-    if key.kind == KeyEventKind::Press
-        && key.modifiers == KeyModifiers::ALT
-        && matches!(key.code, crossterm::event::KeyCode::Char('x' | 'X'))
-    {
-        app.open_abx_overlay();
-        return;
-    }
-    if key.kind == KeyEventKind::Press
         && let Some(action) = app.keymap.resolve_in(KeyContext::Global, key)
         && is_pre_tab_global(action)
     {
@@ -377,6 +314,14 @@ const fn is_pre_tab_global(action: Action) -> bool {
             | Action::ToggleGd3Language
             | Action::ToggleOrderLoop
             | Action::CycleTrackerEngine
+            | Action::OpenCommandPalette
+            | Action::ToggleMiniMode
+            | Action::ExportVfdSnapshot
+            | Action::ToggleLiveRecording
+            | Action::PlayFeelingLucky
+            | Action::ToggleDiscoveryRadio
+            | Action::KeepDiscoveryTrack
+            | Action::OpenAbx
     )
 }
 
@@ -484,7 +429,23 @@ fn dispatch_action(app: &mut App, action: Action) {
         Action::CycleTheme => app.step_theme(true),
         Action::OpenSoundFont => app.open_bank(),
         Action::OpenBookmarks => app.open_bookmarks_overlay(),
-        Action::OpenExport => app.open_export(),
+        Action::OpenExport => {
+            if app.is_playlists_focused()
+                && let Some(name) = app.playlists.resolved_selection()
+            {
+                app.export_selected_playlist(name);
+            } else {
+                app.open_export();
+            }
+        }
+        Action::OpenCommandPalette => app.open_command_palette(),
+        Action::ToggleMiniMode => app.mini_mode = !app.mini_mode,
+        Action::ExportVfdSnapshot => app.export_vfd_snapshot(),
+        Action::ToggleLiveRecording => app.toggle_live_recording(),
+        Action::PlayFeelingLucky => app.play_feeling_lucky(),
+        Action::ToggleDiscoveryRadio => app.toggle_discovery_radio(),
+        Action::KeepDiscoveryTrack => app.keep_discovery_track(),
+        Action::OpenAbx => app.open_abx_overlay(),
         Action::GoToTime => {
             app.overlay = Overlay::Seek {
                 text: String::new(),

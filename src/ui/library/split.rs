@@ -117,7 +117,7 @@ const LIBRARY_HINTS: &[(&str, &str)] = &[
     ("↵", "play"),
     ("a/A", "queue"),
     ("P", "next"),
-    ("o", "files"),
+    ("Alt+O", "files"),
     ("Tab", "queue"),
     ("L", "mode"),
     ("e", "sources"),

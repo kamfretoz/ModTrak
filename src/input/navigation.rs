@@ -128,7 +128,9 @@ fn library(app: &mut App, key: KeyEvent) -> bool {
         }
         KeyCode::Char('A') => app.enqueue_all_library_filtered(),
         KeyCode::Char('P') => app.play_next_library_selected(),
-        KeyCode::Char('o') => app.reveal_library_selected_in_files(),
+        KeyCode::Char('o' | 'O') if key.modifiers.contains(KeyModifiers::ALT) => {
+            app.reveal_library_selected_in_files();
+        }
         KeyCode::Char('F') => app.library.cycle_group(true),
         KeyCode::Char('[') => app.library.step_format_filter(false),
         KeyCode::Char(']') => app.library.step_format_filter(true),
@@ -273,11 +275,6 @@ pub(super) fn playlists(app: &mut App, key: KeyEvent) -> bool {
                     from: name.clone(),
                     text: name,
                 };
-            }
-        }
-        KeyCode::Char('E') => {
-            if let Some(name) = selected {
-                app.export_selected_playlist(name);
             }
         }
         KeyCode::Char('U') => {

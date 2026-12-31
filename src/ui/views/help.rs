@@ -36,6 +36,51 @@ const CATEGORIES: &[Category] = &[
         rows: &[],
     },
     Category {
+        name: "Library & Files",
+        rows: &[
+            Binding {
+                key: "a / A",
+                action: "Queue track / all filtered tracks",
+                context: "Library",
+            },
+            Binding {
+                key: "P",
+                action: "Queue selected track next",
+                context: "Library",
+            },
+            Binding {
+                key: "Alt+O",
+                action: "Reveal track in Files browser",
+                context: "Library",
+            },
+            Binding {
+                key: "*",
+                action: "Toggle favorite",
+                context: "Library",
+            },
+            Binding {
+                key: "F / [ / ]",
+                action: "Cycle group / format filter",
+                context: "Library",
+            },
+            Binding {
+                key: "S / N",
+                action: "Cycle sort / toggle filename",
+                context: "Library",
+            },
+            Binding {
+                key: "e / F5",
+                action: "Manage folders / rescan library",
+                context: "Library",
+            },
+            Binding {
+                key: "M / .",
+                action: "Add folder to Library / hidden files",
+                context: "Files",
+            },
+        ],
+    },
+    Category {
         name: "Playback",
         rows: &[],
     },

@@ -74,6 +74,14 @@ pub enum Action {
     OpenExport,
     GoToTime,
     RetryOutput,
+    OpenCommandPalette,
+    ToggleMiniMode,
+    ExportVfdSnapshot,
+    ToggleLiveRecording,
+    PlayFeelingLucky,
+    ToggleDiscoveryRadio,
+    KeepDiscoveryTrack,
+    OpenAbx,
 
     // Engine A/B & DSP shortcuts
     ToggleEngineAb,
@@ -151,6 +159,8 @@ impl Action {
             | Self::SpectrumRangeDown
             | Self::ToggleSpectrumSplit => KeyContext::Visualizer,
 
+            Self::DumpFmPatch => KeyContext::Patterns,
+
             _ => KeyContext::Global,
         }
     }
@@ -203,6 +213,11 @@ impl Action {
             | Self::PrevSubsong
             | Self::NextSubsong
             | Self::OpenSubsongs
+            | Self::ToggleLiveRecording
+            | Self::PlayFeelingLucky
+            | Self::ToggleDiscoveryRadio
+            | Self::KeepDiscoveryTrack
+            | Self::OpenAbx
             | Self::MidiPanic => "Playback",
 
             Self::SavePlaylist | Self::LoadPlaylist => "Queue & Playlists",
@@ -225,11 +240,14 @@ impl Action {
             | Self::ToggleFreeze
             | Self::ToggleZenMode
             | Self::ToggleReducedMotion
+            | Self::ToggleMiniMode
+            | Self::ExportVfdSnapshot
             | Self::CycleTheme => "Visuals",
 
             Self::OpenBookmarks | Self::DumpFmPatch | Self::ToggleGd3Language => "Patterns",
 
             Self::ToggleHelp
+            | Self::OpenCommandPalette
             | Self::OpenLogs
             | Self::OpenSoundFont
             | Self::OpenExport
@@ -276,6 +294,14 @@ impl Action {
             Self::OpenExport => "Export track to audio file",
             Self::GoToTime => "Go to time",
             Self::RetryOutput => "Retry output device",
+            Self::OpenCommandPalette => "Open command palette",
+            Self::ToggleMiniMode => "Toggle mini mode",
+            Self::ExportVfdSnapshot => "Export VFD snapshot PNG",
+            Self::ToggleLiveRecording => "Toggle live recording",
+            Self::PlayFeelingLucky => "Play random track",
+            Self::ToggleDiscoveryRadio => "Toggle Discovery radio",
+            Self::KeepDiscoveryTrack => "Keep & star Discovery track",
+            Self::OpenAbx => "Open ABX blind test",
             Self::ToggleEngineAb => "Toggle Engine A/B comparison",
             Self::CycleEngineAbSlotB => "Cycle Engine A/B Slot B",
             Self::PinPreferredEngine => "Pin preferred engine for track",
@@ -371,6 +397,14 @@ impl Action {
         Self::OpenExport,
         Self::GoToTime,
         Self::RetryOutput,
+        Self::OpenCommandPalette,
+        Self::ToggleMiniMode,
+        Self::ExportVfdSnapshot,
+        Self::ToggleLiveRecording,
+        Self::PlayFeelingLucky,
+        Self::ToggleDiscoveryRadio,
+        Self::KeepDiscoveryTrack,
+        Self::OpenAbx,
         Self::ToggleEngineAb,
         Self::CycleEngineAbSlotB,
         Self::PinPreferredEngine,
@@ -442,7 +476,9 @@ fn default_bindings(mode: KeymapMode) -> Vec<(KeyContext, KeyCombination, Action
         (KeyContext::Global, key!(ctrl - c), Action::QuitImmediately),
         (KeyContext::Global, key!(q), Action::Quit),
         (KeyContext::Global, key!('?'), Action::ToggleHelp),
-        (KeyContext::Global, key!(shift - a), Action::ToggleHelp),
+        (KeyContext::Global, key!(ctrl - p), Action::OpenCommandPalette),
+        (KeyContext::Global, key!(':'), Action::OpenCommandPalette),
+        (KeyContext::Global, key!(ctrl - m), Action::ToggleMiniMode),
         (KeyContext::Global, key!(f12), Action::OpenLogs),
         (KeyContext::Global, key!('`'), Action::OpenLogs),
         (KeyContext::Global, key!('1'), Action::TabLibrary),
@@ -479,8 +515,14 @@ fn default_bindings(mode: KeymapMode) -> Vec<(KeyContext, KeyCombination, Action
         (KeyContext::Global, key!(alt - t), Action::CycleTimerPreset),
         (KeyContext::Global, key!(shift - t), Action::CycleTheme),
         (KeyContext::Global, key!(b), Action::OpenSoundFont),
+        (KeyContext::Global, key!(alt - s), Action::ExportVfdSnapshot),
+        (KeyContext::Global, key!(alt - r), Action::ToggleLiveRecording),
+        (KeyContext::Global, key!(alt - l), Action::PlayFeelingLucky),
+        (KeyContext::Global, key!(alt - d), Action::ToggleDiscoveryRadio),
+        (KeyContext::Global, key!(alt - y), Action::KeepDiscoveryTrack),
+        (KeyContext::Global, key!(alt - x), Action::OpenAbx),
         (KeyContext::Global, key!(shift - b), Action::OpenBookmarks),
-        (KeyContext::Global, key!(alt - u), Action::OpenSubsongs),
+        (KeyContext::Playback, key!(alt - u), Action::OpenSubsongs),
         (KeyContext::Patterns, key!(d), Action::DumpFmPatch),
         (KeyContext::Global, key!(alt - g), Action::ToggleGd3Language),
         (KeyContext::Global, key!(shift - e), Action::OpenExport),
