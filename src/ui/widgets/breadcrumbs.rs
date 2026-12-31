@@ -435,7 +435,7 @@ fn render_format_chips(frame: &mut Frame<'_>, area: Rect, app: &App, hit: &mut B
 
     push_chip(&mut chips, None, "All".to_owned(), total);
     for (fmt, count) in formats {
-        push_chip(&mut chips, Some(fmt.clone()), fmt, count);
+        push_chip(&mut chips, Some(fmt.clone()), fmt.clone(), *count);
     }
 
     let chip_gap: u16 = match app.ui_density {

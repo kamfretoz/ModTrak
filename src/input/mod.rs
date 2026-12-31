@@ -561,6 +561,9 @@ fn dispatch_action(app: &mut App, action: Action) {
             crate::app::Visual::Levels => {
                 app.visual_levels_mode = app.visual_levels_mode.next();
             }
+            crate::app::Visual::Demoscene => {
+                app.visual_demoscene_mode = app.visual_demoscene_mode.next();
+            }
             _ => {
                 app.visual_spectrum_mode = app.visual_spectrum_mode.next();
             }

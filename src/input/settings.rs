@@ -674,7 +674,17 @@ pub fn apply_setting(app: &mut App, id: SettingId, forward: bool) {
             }
         }
         SettingId::VisualDeck => app.visual_deck = !app.visual_deck,
-        SettingId::DeckPanel => app.deck_panel_policy = app.deck_panel_policy.step(forward),
+        SettingId::DeckPanel => {
+            app.deck_panel_policy = app.deck_panel_policy.step(forward);
+            if matches!(
+                app.deck_panel_policy,
+                crate::persistence::DeckPanelPolicy::MiniVisualizer
+                    | crate::persistence::DeckPanelPolicy::Auto
+            ) && app.deck_center_mode == crate::ui::fx::DeckCenterMode::Off
+            {
+                app.deck_center_mode = crate::ui::fx::DeckCenterMode::Spectrum;
+            }
+        }
         SettingId::DeckScope => app.deck_scope_mode = app.deck_scope_mode.step(forward),
         SettingId::ShowLogo => app.show_logo = !app.show_logo,
         SettingId::InfoPanel => app.info_panel = !app.info_panel,
@@ -1293,6 +1303,14 @@ pub(super) fn apply_setting_index(app: &mut App, id: SettingId, idx: usize) {
             ];
             if let Some(&v) = VALS.get(idx) {
                 app.deck_panel_policy = v;
+                if matches!(
+                    v,
+                    crate::persistence::DeckPanelPolicy::MiniVisualizer
+                        | crate::persistence::DeckPanelPolicy::Auto
+                ) && app.deck_center_mode == crate::ui::fx::DeckCenterMode::Off
+                {
+                    app.deck_center_mode = crate::ui::fx::DeckCenterMode::Spectrum;
+                }
             }
         }
         SettingId::DeckScope => {

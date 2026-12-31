@@ -226,10 +226,10 @@ pub fn render_at(frame: &mut Frame<'_>, app: &mut App, now: Instant) {
     use crate::persistence::DeckPanelPolicy;
     let want_mini_viz = app.deck_panel_policy == DeckPanelPolicy::KeyHints
         || (!app.ascii_mode
-            && app.deck_center_mode != fx::DeckCenterMode::Off
             && match app.deck_panel_policy {
                 DeckPanelPolicy::Auto => {
-                    !matches!(app.active_tab, ActiveTab::Visualizer | ActiveTab::Timeline)
+                    app.deck_center_mode != fx::DeckCenterMode::Off
+                        && !matches!(app.active_tab, ActiveTab::Visualizer | ActiveTab::Timeline)
                 }
                 DeckPanelPolicy::MiniVisualizer => true,
                 DeckPanelPolicy::KeyHints | DeckPanelPolicy::Telemetry | DeckPanelPolicy::Off => {
@@ -363,9 +363,11 @@ pub fn render_at(frame: &mut Frame<'_>, app: &mut App, now: Instant) {
     let scopes_wanted = timeline_chip_active
         || deck_chip_pianoroll
         || (app.active_tab == ActiveTab::Visualizer
-            && (app.visual == crate::app::Visual::NoteDots
-                || (app.visual == crate::app::Visual::Scope
-                    && app.visual_scope_mode == crate::app::ScopeMode::MultiScope)))
+            && (matches!(
+                app.visual,
+                crate::app::Visual::NoteDots | crate::app::Visual::Keyboard
+            ) || (app.visual == crate::app::Visual::Scope
+                && app.visual_scope_mode == crate::app::ScopeMode::MultiScope)))
         || (app.animating_allowed()
             && ((app.active_tab == ActiveTab::Visualizer
                 && matches!(
@@ -405,6 +407,7 @@ pub fn render_at(frame: &mut Frame<'_>, app: &mut App, now: Instant) {
             app.visual_state.spectrum_mode = app.visual_spectrum_mode;
             app.visual_state.vfd_mode = app.visual_vfd_mode;
             app.visual_state.levels_mode = app.visual_levels_mode;
+            app.visual_state.demoscene_mode = app.visual_demoscene_mode;
             app.visual_state.dash_panes = app.dash_panes;
             app.visual_state.spectrum_bands = app
                 .visual_range
@@ -459,6 +462,9 @@ pub fn render_at(frame: &mut Frame<'_>, app: &mut App, now: Instant) {
                     }
                     crate::app::Visual::Levels => {
                         viz_hints.push(("L", app.visual_levels_mode.label()));
+                    }
+                    crate::app::Visual::Demoscene => {
+                        viz_hints.push(("L", app.visual_demoscene_mode.label()));
                     }
                     _ => {}
                 }
@@ -915,7 +921,6 @@ pub fn render_at(frame: &mut Frame<'_>, app: &mut App, now: Instant) {
         &transport::TransportView {
             transport: snapshot.as_ref().map(|_| transport_data),
             levels,
-            mini_eq,
             state: transport_state,
             title: &safe_title,
             format_tag,

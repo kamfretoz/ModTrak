@@ -652,6 +652,9 @@ fn handle_left_click(app: &mut App, mouse: MouseEvent, pos: Position) {
             crate::app::Visual::Levels => {
                 app.visual_levels_mode = app.visual_levels_mode.next();
             }
+            crate::app::Visual::Demoscene => {
+                app.visual_demoscene_mode = app.visual_demoscene_mode.next();
+            }
             _ => {}
         }
         return;

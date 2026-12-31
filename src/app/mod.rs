@@ -627,6 +627,44 @@ impl ScopeMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DemosceneMode {
+    #[default]
+    CopperPlasma,
+    Starfield,
+    Tunnel,
+    Fire,
+    Metaballs,
+    Rotozoom,
+    Terrain,
+}
+
+impl DemosceneMode {
+    pub const fn next(self) -> Self {
+        match self {
+            Self::CopperPlasma => Self::Starfield,
+            Self::Starfield => Self::Tunnel,
+            Self::Tunnel => Self::Fire,
+            Self::Fire => Self::Metaballs,
+            Self::Metaballs => Self::Rotozoom,
+            Self::Rotozoom => Self::Terrain,
+            Self::Terrain => Self::CopperPlasma,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::CopperPlasma => "Copper+Plasma",
+            Self::Starfield => "Starfield",
+            Self::Tunnel => "Tunnel",
+            Self::Fire => "Fire",
+            Self::Metaballs => "Metaballs",
+            Self::Rotozoom => "Rotozoom",
+            Self::Terrain => "Terrain",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Visual {
     Vfd,
@@ -975,6 +1013,7 @@ pub struct App {
     pub visual_spectrum_mode: SpectrumMode,
     pub visual_vfd_mode: VfdMode,
     pub visual_levels_mode: LevelsMode,
+    pub visual_demoscene_mode: DemosceneMode,
     pub frozen: bool,
     pub ascii_mode: bool,
     pub safe_glyphs: bool,
@@ -1143,6 +1182,7 @@ impl Default for App {
             visual_spectrum_mode: SpectrumMode::Combined,
             visual_vfd_mode: VfdMode::Console,
             visual_levels_mode: LevelsMode::Combined,
+            visual_demoscene_mode: DemosceneMode::CopperPlasma,
             deck_center_mode: crate::ui::fx::DeckCenterMode::Spectrum,
             deck_scope_mode: crate::persistence::DeckScopeMode::XyScope,
             deck_panel_policy: crate::persistence::DeckPanelPolicy::KeyHints,

@@ -1,5 +1,6 @@
 pub(super) mod deck;
 mod deck_scope;
+mod demoscene;
 mod extras;
 mod spectrum;
 pub(in crate::ui) use spectrum::TrackerNoteDots;
@@ -23,7 +24,7 @@ use tachyonfx::{Effect, EffectRenderer, fx};
 use super::palette::{DIVIDER, ERROR, MUTED, PLAYING, SIGNAL_LOW, SURFACE, TEXT, WARNING};
 use crate::{
     analysis::analyzer::{Analyzer, BANDS, Levels, MinMax, RTA_BANDS},
-    app::{LevelsMode, ScopeMode, SpectrumMode, VfdMode, Visual},
+    app::{DemosceneMode, LevelsMode, ScopeMode, SpectrumMode, VfdMode, Visual},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,6 +118,8 @@ pub struct VisualState {
     pub vfd_mode: VfdMode,
     /// Active sub-mode inside `Visual::Levels`.
     pub levels_mode: LevelsMode,
+    /// Active effect inside `Visual::Demoscene`.
+    pub demoscene_mode: DemosceneMode,
     /// Selected visualization for each of the 4 Dashboard quadrants (TL, TR, BL, BR).
     pub dash_panes: [crate::persistence::DashPane; 4],
     /// Selected channel source for Spectrum/Spectrogram; `None` analyses the mix.
@@ -147,7 +150,7 @@ pub struct VisualState {
     note_dots: std::collections::VecDeque<Vec<(u8, u8, u8)>>,
     note_dots_cap: usize,
     key_tracker: crate::analysis::chroma::KeyTracker,
-    demoscene_origin: Instant,
+    demoscene: demoscene::DemosceneState,
 }
 
 struct Outgoing {
@@ -185,6 +188,7 @@ impl VisualState {
             spectrum_mode: SpectrumMode::Combined,
             vfd_mode: VfdMode::Console,
             levels_mode: LevelsMode::Combined,
+            demoscene_mode: DemosceneMode::CopperPlasma,
             dash_panes: crate::persistence::DashPane::DEFAULT_LAYOUT,
             channel: None,
             channel_analyzer: None,
@@ -201,7 +205,7 @@ impl VisualState {
             note_dots: std::collections::VecDeque::with_capacity(256),
             note_dots_cap: 256,
             key_tracker: crate::analysis::chroma::KeyTracker::default(),
-            demoscene_origin: Instant::now(),
+            demoscene: demoscene::DemosceneState::default(),
         }
     }
 
@@ -959,13 +963,15 @@ impl VisualState {
                 );
             }
             Visual::Demoscene => {
-                let phase = now.saturating_duration_since(self.demoscene_origin).as_secs_f32();
-                extras::render_demoscene(
+                demoscene::render(
                     frame.buffer_mut(),
                     plot,
+                    &mut self.demoscene,
+                    self.demoscene_mode,
                     &self.spectrum,
                     data.levels,
-                    phase,
+                    now,
+                    status == SignalStatus::Playing,
                     self.reduced_motion,
                     self.ascii,
                 );

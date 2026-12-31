@@ -504,8 +504,12 @@ impl App {
                     self.active_tab,
                     super::ActiveTab::Visualizer | super::ActiveTab::Timeline
                 ));
-            if center_shows_mini_viz
-                && self.deck_center_mode == crate::ui::fx::DeckCenterMode::Spectrum
+            let effective_center = if self.deck_center_mode == crate::ui::fx::DeckCenterMode::Off {
+                self.ui_fx.mini_viz_mode()
+            } else {
+                self.deck_center_mode
+            };
+            if center_shows_mini_viz && effective_center == crate::ui::fx::DeckCenterMode::Spectrum
             {
                 flags |= DEMAND_SPECTRUM;
             }
@@ -523,7 +527,7 @@ impl App {
         match self.active_tab {
             super::ActiveTab::Visualizer => !self.frozen,
             super::ActiveTab::Timeline => true,
-            super::ActiveTab::Library => {
+            super::ActiveTab::Library | super::ActiveTab::Settings => {
                 self.visual_deck
                     && self.deck_panel_policy != crate::persistence::DeckPanelPolicy::Off
                     && (!self.frozen
@@ -532,7 +536,6 @@ impl App {
                         || (self.deck_panel_policy == crate::persistence::DeckPanelPolicy::Auto
                             && self.deck_center_mode != crate::ui::fx::DeckCenterMode::Off))
             }
-            super::ActiveTab::Settings => false,
         }
     }
 

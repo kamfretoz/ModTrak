@@ -54,17 +54,20 @@ pub(in crate::ui) fn shell_metrics(
 
     let mut transport_h: u16 = match transport_size {
         TransportSize::Compact => 2,
-        TransportSize::Standard => 4,
+        TransportSize::Standard => {
+            if frame_area.height >= 28 {
+                6
+            } else {
+                5
+            }
+        }
         TransportSize::Auto => match density {
             UiDensity::Compact => 2,
-            UiDensity::Normal => 4,
-            UiDensity::Relaxed => {
-                if frame_area.height >= 36 {
-                    7
-                } else if frame_area.height >= 22 {
-                    5
+            UiDensity::Normal | UiDensity::Relaxed => {
+                if frame_area.height >= 28 {
+                    6
                 } else {
-                    4
+                    5
                 }
             }
         },

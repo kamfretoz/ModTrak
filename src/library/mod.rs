@@ -373,6 +373,8 @@ pub struct ScanStatus {
 pub struct LibraryIndex {
     entries: Vec<LibraryEntry>,
     by_path: HashMap<PathBuf, usize>,
+    format_counts: Vec<(String, usize)>,
+    format_counts_dirty: bool,
     filtered_indices: Vec<usize>,
     pub query: String,
     last_query: String,
@@ -399,6 +401,8 @@ impl LibraryIndex {
         Self {
             entries: Vec::new(),
             by_path: HashMap::new(),
+            format_counts: Vec::new(),
+            format_counts_dirty: false,
             filtered_indices: Vec::new(),
             query: String::new(),
             last_query: String::new(),
@@ -510,17 +514,21 @@ impl LibraryIndex {
         }
     }
 
-    pub fn format_counts(&self) -> Vec<(String, usize)> {
+    pub fn format_counts(&self) -> &[(String, usize)] {
+        &self.format_counts
+    }
+
+    fn rebuild_format_counts(&mut self) {
         let mut counts: HashMap<Cow<'static, str>, usize> = HashMap::new();
         for entry in &self.entries {
             *counts.entry(entry.format_tag()).or_insert(0) += 1;
         }
-        let mut out: Vec<(String, usize)> = counts
-            .into_iter()
-            .map(|(fmt, count)| (fmt.into_owned(), count))
-            .collect();
-        out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        out
+        self.format_counts.clear();
+        self.format_counts
+            .extend(counts.into_iter().map(|(fmt, count)| (fmt.into_owned(), count)));
+        self.format_counts
+            .sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        self.format_counts_dirty = false;
     }
 
     pub fn set_format_filter(&mut self, fmt: Option<String>) {
@@ -695,6 +703,7 @@ impl LibraryIndex {
                 self.entries.push(incoming);
             }
         }
+        self.format_counts_dirty = true;
         true
     }
 
@@ -712,6 +721,7 @@ impl LibraryIndex {
             covered && seen
         });
         if self.entries.len() != before {
+            self.format_counts_dirty = true;
             self.reindex_map();
             self.rebuild_filtered(true);
         }
@@ -774,6 +784,9 @@ impl LibraryIndex {
     }
 
     pub fn rebuild_filtered(&mut self, full_rescan: bool) {
+        if self.format_counts_dirty {
+            self.rebuild_format_counts();
+        }
         let tokens: Vec<String> = self
             .query
             .split_whitespace()
@@ -965,6 +978,7 @@ impl LibraryIndex {
 
     pub fn apply_loaded_cache(&mut self, loaded: Vec<LibraryEntry>) {
         self.entries = loaded;
+        self.format_counts_dirty = true;
         self.reindex_map();
         self.rebuild_filtered(true);
     }

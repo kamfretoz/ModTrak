@@ -215,6 +215,7 @@ pub(in crate::ui) fn render(
             }
             Visual::Vfd => Some(visual_state.vfd_mode.label()),
             Visual::Levels => Some(visual_state.levels_mode.label()),
+            Visual::Demoscene => Some(visual_state.demoscene_mode.label()),
             _ => None,
         };
         let (modes, split_toggle) = render_mode_rule(
@@ -776,7 +777,9 @@ pub(in crate::ui) fn render_channel_scopes_grid(
     };
     let rows = ch_total.div_ceil(cols).max(1);
     let cell_w = area.width / cols as u16;
-    let cell_h = (area.height / rows as u16).max(2);
+    // Rows after the first reserve 1 row for the horizontal divider, so each slot
+    // needs at least 3 rows (1 divider + 1 header + 1 scope) to avoid `inner_h < 2`.
+    let cell_h = (area.height / rows as u16).max(3);
     let max_cells = cols * usize::from(area.height / cell_h).max(1);
     let show = ch_total.min(max_cells);
     let has_pcm = !view.channel_scopes.is_empty();

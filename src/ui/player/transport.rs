@@ -21,8 +21,6 @@ use crate::{
     ui::player::Transport,
 };
 
-const EQ_BARS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::ui) enum TransportState {
     Playing,
@@ -53,7 +51,7 @@ impl TransportState {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Playing => "PLAYING",
+            Self::Playing => "NOW PLAYING",
             Self::Paused => "PAUSED",
             Self::Stopped => "STOPPED",
             Self::Loading => "LOADING",
@@ -95,7 +93,6 @@ struct TransportReadout {
 pub(in crate::ui) struct TransportView<'a> {
     pub transport: Option<Transport>,
     pub levels: Option<Levels>,
-    pub mini_eq: Option<[f32; 5]>,
     pub state: TransportState,
     pub title: &'a str,
     pub format_tag: Option<&'a str>,
@@ -200,11 +197,11 @@ fn render_dock(
         return;
     }
 
-    let (row0_y, row1_y) = match inner.height {
-        2 => (inner.y, inner.y + 1),
-        3 => (inner.y, inner.y + 2),
-        4 => (inner.y + 1, inner.y + 2),
-        _ => (inner.y + 1, inner.y + 3),
+    let (row0_y, progress_y, progress_h) = match inner.height {
+        2 => (inner.y, inner.y + 1, 1),
+        3 => (inner.y, inner.y + 1, 2),
+        4 => (inner.y, inner.y + 2, 2),
+        _ => (inner.y + 1, inner.y + 3, 2),
     };
     let h_pad: u16 = if app.ui_density == UiDensity::Relaxed {
         if inner.width >= 76 {
@@ -230,7 +227,7 @@ fn render_dock(
         width: row_w,
         height: 1,
     };
-    let (eq_spans, eq_w) = (mini_eq_spans(app, view.mini_eq, view.state), 7usize);
+    let (eq_spans, eq_w) = status_glyph_spans(app, view.state);
 
     let (btn_gap, badge_gap, vol_gap, slider_slots) = match app.ui_density {
         UiDensity::Compact => (1usize, 1usize, 2usize, 6usize),
@@ -359,9 +356,9 @@ fn render_dock(
 
     let row1 = Rect {
         x: row_x,
-        y: row1_y,
+        y: progress_y,
         width: row_w,
-        height: 1,
+        height: progress_h,
     };
     render_progress_row(
         frame,
@@ -838,24 +835,33 @@ fn transport_control_buttons(
     Some(((prev, nav_style), (play, play_style), (next, nav_style)))
 }
 
-fn mini_eq_spans(
-    app: &App,
-    mini_eq: Option<[f32; 5]>,
-    _state: TransportState,
-) -> Vec<Span<'static>> {
-    if let Some(bars) = mini_eq {
-        let mut s = String::with_capacity(5);
-        for level in bars {
-            let idx = (level.clamp(0.0, 1.0) * 7.0).round() as usize;
-            s.push(EQ_BARS[idx.min(7)]);
+fn status_glyph_spans(app: &App, state: TransportState) -> (Vec<Span<'static>>, usize) {
+    let (glyph, color, bold) = if app.ascii_mode {
+        match state {
+            TransportState::Playing => (">", PLAYING, true),
+            TransportState::Paused => ("|", WARNING, true),
+            TransportState::Stopped => ("#", MUTED, false),
+            TransportState::Loading | TransportState::Seeking => ("*", INFO, true),
+            TransportState::Error => ("!", ERROR, true),
         }
-        return vec![
-            Span::raw(" "),
-            Span::styled(s, Style::default().fg(ink(app, PLAYING))),
-            Span::raw(" "),
-        ];
+    } else {
+        match state {
+            TransportState::Playing => ("▶", PLAYING, true),
+            TransportState::Paused => ("⏸", WARNING, true),
+            TransportState::Stopped => ("■", MUTED, false),
+            TransportState::Loading | TransportState::Seeking => ("◉", INFO, true),
+            TransportState::Error => ("!", ERROR, true),
+        }
+    };
+    let mut style = Style::default().fg(ink(app, color));
+    if bold {
+        style = style.add_modifier(Modifier::BOLD);
     }
-    vec![Span::raw("       ")]
+    let width = display_width(glyph) + 2;
+    (
+        vec![Span::raw(" "), Span::styled(glyph, style), Span::raw(" ")],
+        width,
+    )
 }
 
 fn shuffle_badge(app: &App) -> (String, Style) {
@@ -1005,13 +1011,16 @@ fn render_progress_row(
             state,
             TransportState::Playing | TransportState::Paused | TransportState::Seeking
         );
+    let tall = area.height >= 2;
+    let bar_h = if tall { 2 } else { 1 };
+    let base_y = if tall { area.y + 1 } else { area.y };
     if bar_w > 0 && !open_ended {
         app.hit_map.seek_bar = Some(Rect::new(
             area.x
                 .saturating_add(u16::try_from(left_w).unwrap_or(u16::MAX)),
             area.y,
             u16::try_from(bar_w).unwrap_or(u16::MAX),
-            1,
+            bar_h,
         ));
     }
     if total.is_some() && right_w > 0 && right_w <= usize::from(area.width) {
@@ -1020,16 +1029,21 @@ fn render_progress_row(
                 .saturating_sub(u16::try_from(right_w).unwrap_or(u16::MAX)),
             area.y,
             u16::try_from(right_w).unwrap_or(u16::MAX),
-            1,
+            bar_h,
         ));
     } else if left_w > 0 && left_w <= usize::from(area.width) {
         app.hit_map.time_toggle = Some(Rect::new(
             area.x,
             area.y,
             u16::try_from(left_w).unwrap_or(u16::MAX),
-            1,
+            bar_h,
         ));
     }
+    let mut top_spans: Vec<Span<'static>> = if tall {
+        vec![Span::raw(" ".repeat(left_w))]
+    } else {
+        Vec::new()
+    };
     let mut spans = vec![Span::styled(left, Style::default().fg(ink(app, TEXT)))];
     if bar_w > 0 {
         let ratio = match (transport, total) {
@@ -1137,23 +1151,51 @@ fn render_progress_row(
             const WAVE_GLYPHS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
             for col in 0..bar_w {
                 if col == pos {
+                    if tall {
+                        top_spans.push(Span::styled("│", Style::default().fg(ink(app, TEXT))));
+                    }
                     spans.push(Span::styled("●", Style::default().fg(ink(app, TEXT))));
                 } else if loop_a_col == Some(col) {
-                    spans.push(Span::styled(
-                        "A",
-                        Style::default()
-                            .fg(ink(app, WARNING))
-                            .add_modifier(Modifier::BOLD),
-                    ));
+                    if tall {
+                        top_spans.push(Span::styled(
+                            "A",
+                            Style::default()
+                                .fg(ink(app, WARNING))
+                                .add_modifier(Modifier::BOLD),
+                        ));
+                        spans.push(Span::styled("│", Style::default().fg(ink(app, WARNING))));
+                    } else {
+                        spans.push(Span::styled(
+                            "A",
+                            Style::default()
+                                .fg(ink(app, WARNING))
+                                .add_modifier(Modifier::BOLD),
+                        ));
+                    }
                 } else if loop_b_col == Some(col) {
-                    spans.push(Span::styled(
-                        "B",
-                        Style::default()
-                            .fg(ink(app, WARNING))
-                            .add_modifier(Modifier::BOLD),
-                    ));
+                    if tall {
+                        top_spans.push(Span::styled(
+                            "B",
+                            Style::default()
+                                .fg(ink(app, WARNING))
+                                .add_modifier(Modifier::BOLD),
+                        ));
+                        spans.push(Span::styled("│", Style::default().fg(ink(app, WARNING))));
+                    } else {
+                        spans.push(Span::styled(
+                            "B",
+                            Style::default()
+                                .fg(ink(app, WARNING))
+                                .add_modifier(Modifier::BOLD),
+                        ));
+                    }
                 } else if bm_cols.contains(&col) {
-                    spans.push(Span::styled("◆", Style::default().fg(ink(app, INFO))));
+                    if tall {
+                        top_spans.push(Span::styled("◆", Style::default().fg(ink(app, INFO))));
+                        spans.push(Span::styled("│", Style::default().fg(ink(app, INFO))));
+                    } else {
+                        spans.push(Span::styled("◆", Style::default().fg(ink(app, INFO))));
+                    }
                 } else {
                     let env = scrubber_column_peak(&app.scrubber_envelope, col, bar_w);
                     let in_loop = match (loop_a_col, loop_b_col) {
@@ -1161,7 +1203,6 @@ fn render_progress_row(
                         _ => false,
                     };
                     if env > 0 {
-                        let idx = ((usize::from(env) * 7) / 255).min(7);
                         let color = if in_loop {
                             WARNING
                         } else if col < pos {
@@ -1169,20 +1210,43 @@ fn render_progress_row(
                         } else {
                             MUTED
                         };
-                        spans.push(Span::styled(
-                            WAVE_GLYPHS[idx].to_string(),
-                            Style::default().fg(ink(app, color)),
-                        ));
-                    } else if col < pos {
-                        spans.push(Span::styled(
-                            "━",
-                            Style::default().fg(ink(app, if in_loop { WARNING } else { PLAYING })),
-                        ));
+                        let style = Style::default().fg(ink(app, color));
+                        if tall {
+                            let level = ((usize::from(env) * 15) / 255) + 1; // 1..=16
+                            if level > 8 {
+                                top_spans.push(Span::styled(
+                                    WAVE_GLYPHS[(level - 9).min(7)].to_string(),
+                                    style,
+                                ));
+                                spans.push(Span::styled("█", style));
+                            } else {
+                                top_spans.push(Span::raw(" "));
+                                spans.push(Span::styled(
+                                    WAVE_GLYPHS[(level - 1).min(7)].to_string(),
+                                    style,
+                                ));
+                            }
+                        } else {
+                            let idx = ((usize::from(env) * 7) / 255).min(7);
+                            spans.push(Span::styled(WAVE_GLYPHS[idx].to_string(), style));
+                        }
                     } else {
-                        spans.push(Span::styled(
-                            "─",
-                            Style::default().fg(ink(app, if in_loop { WARNING } else { DIVIDER })),
-                        ));
+                        if tall {
+                            top_spans.push(Span::raw(" "));
+                        }
+                        if col < pos {
+                            spans.push(Span::styled(
+                                "━",
+                                Style::default()
+                                    .fg(ink(app, if in_loop { WARNING } else { PLAYING })),
+                            ));
+                        } else {
+                            spans.push(Span::styled(
+                                "─",
+                                Style::default()
+                                    .fg(ink(app, if in_loop { WARNING } else { DIVIDER })),
+                            ));
+                        }
                     }
                 }
             }
@@ -1207,7 +1271,24 @@ fn render_progress_row(
         right,
         Style::default().fg(ink(app, right_color)),
     ));
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+    if tall {
+        let top_rect = Rect {
+            x: area.x,
+            y: area.y,
+            width: area.width,
+            height: 1,
+        };
+        if top_spans.len() > 1 {
+            frame.render_widget(Paragraph::new(Line::from(top_spans)), top_rect);
+        }
+    }
+    let base_rect = Rect {
+        x: area.x,
+        y: base_y,
+        width: area.width,
+        height: 1,
+    };
+    frame.render_widget(Paragraph::new(Line::from(spans)), base_rect);
 }
 
 /// Returns the peak value for seekbar column `col` over its exact owned bucket interval

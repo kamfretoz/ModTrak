@@ -1,5 +1,5 @@
 //! Extended visualizers: 88-Key Piano Strip, Chromagram & Chord/Key Detector,
-//! Vintage 1970s Analog Glass VU + EM84 Magic-Eye, and Demoscene Copperbars/Plasma.
+//! and Vintage 1970s Analog Glass VU + EM84 Magic-Eye.
 
 use ratatui::{
     buffer::Buffer,
@@ -9,12 +9,12 @@ use ratatui::{
 
 use crate::{
     analysis::{
-        analyzer::{BANDS, Levels},
+        analyzer::Levels,
         chroma::{PITCH_NAMES, detect_chord},
     },
     ui::{
         chrome::ink_flag,
-        palette::{DIVIDER, ERROR, FOCUS, INFO, MUTED, PLAYING, TEXT, WARNING},
+        palette::{DIVIDER, ERROR, FOCUS, INFO, MUTED, PLAYING, TEXT},
     },
 };
 
@@ -97,16 +97,24 @@ pub(super) fn render_keyboard(
     active_list.sort_unstable();
     active_list.dedup();
     let summary = if active_list.is_empty() {
-        "88-Key Keyboard (A0–C8)  ·  Waiting for note triggers...".to_owned()
+        if ascii {
+            "Waiting for note triggers...".to_owned()
+        } else {
+            "Waiting for note triggers…".to_owned()
+        }
     } else {
         let names: Vec<String> = active_list.iter().take(10).map(|&p| midi_note_name(p)).collect();
-        format!("88-Key Keyboard  ·  Active ({}): {}", active_list.len(), names.join(" "))
+        names.join(" ")
     };
+    let max_w = usize::from(area.width.saturating_sub(2));
+    let summary_w = summary.chars().count().min(max_w) as u16;
+    let header_x = area.x + area.width.saturating_sub(summary_w) / 2;
+    let header_y = top_y.saturating_sub(2).max(area.y);
     buf.set_stringn(
-        area.x + 1,
-        top_y.saturating_sub(1).max(area.y),
+        header_x,
+        header_y,
         &summary,
-        usize::from(area.width.saturating_sub(2)),
+        max_w,
         Style::default().fg(ink(INFO)).add_modifier(Modifier::BOLD),
     );
 
@@ -426,105 +434,4 @@ fn draw_single_vu(
     {
         cell.set_char(if ascii { 'o' } else { '●' }).set_fg(amber);
     }
-}
-
-/// Renders classic Amiga/VGA beat-synced Copperbars + Plasma sine interference.
-/// Respects `reduced_motion` by freezing phase to a calm harmonic gradient.
-pub(super) fn render_demoscene(
-    buf: &mut Buffer,
-    area: Rect,
-    bands_db: &[f32; BANDS],
-    levels: Levels,
-    phase_secs: f32,
-    reduced_motion: bool,
-    ascii: bool,
-) {
-    if area.width < 8 || area.height < 4 {
-        return;
-    }
-    let bass = ((bands_db[1..8].iter().sum::<f32>() / 7.0 + 72.0) / 72.0).clamp(0.0, 1.0);
-    let mid = ((bands_db[12..28].iter().sum::<f32>() / 16.0 + 72.0) / 72.0).clamp(0.0, 1.0);
-    let treble = ((bands_db[36..56].iter().sum::<f32>() / 20.0 + 72.0) / 72.0).clamp(0.0, 1.0);
-    let energy = ((levels.rms[0] + levels.rms[1]) * 0.5).clamp(0.0, 1.0);
-    let t = if reduced_motion { 0.0 } else { phase_secs };
-
-    let h = area.height as f32;
-    let ramp: &[char] = if ascii {
-        &[' ', '.', ':', '-', '=', '+', '*', '#', '%', '@']
-    } else {
-        &[' ', '·', '░', '▒', '▓', '█']
-    };
-
-    // 3 copperbar centers oscillating smoothly with bass/mid/treble
-    let bar_y = [
-        h * (0.25 + 0.18 * (t * 1.4 + bass * 2.0).sin()),
-        h * (0.50 + 0.20 * (t * 1.9 + 2.1 + mid * 2.0).sin()),
-        h * (0.75 + 0.18 * (t * 2.3 + 4.2 + treble * 2.0).sin()),
-    ];
-
-    let col_count = usize::from(area.width);
-    std::thread_local! {
-        static WAVE1_SCRATCH: std::cell::RefCell<Vec<f32>> = const { std::cell::RefCell::new(Vec::new()) };
-    }
-    WAVE1_SCRATCH.with(|cell| {
-        let mut wave1_lut = cell.borrow_mut();
-        wave1_lut.clear();
-        wave1_lut.reserve(col_count);
-        for col in 0..col_count {
-            wave1_lut.push((col as f32 * 0.14 + t * 2.2).sin());
-        }
-        let inv_copper_w = 1.0 / (2.2 + bass * 2.5);
-        let energy_scale = 0.45 + energy * 0.55;
-        let ramp_max = (ramp.len() - 1) as f32;
-
-        for row in 0..area.height {
-            let y = area.y + row;
-            let rf = row as f32;
-            let mut copper = 0.0_f32;
-            for &by in &bar_y {
-                let d = (rf - by).abs();
-                copper = copper.max((1.0 - d * inv_copper_w).max(0.0));
-            }
-            let wave2 = (rf * 0.28 - t * 1.7 + mid * 3.0).cos();
-            let rf_phase = rf * 0.16 + t * 1.3;
-            let copper_term = copper * 0.75;
-            for col in 0..col_count {
-                let x = area.x + col as u16;
-                let wave1 = wave1_lut[col];
-                let wave3 = (col as f32 * 0.09 + rf_phase).sin();
-                let plasma = ((wave1 + wave2 + wave3) * (1.0 / 3.0)) * 0.5 + 0.5;
-                let intensity = (plasma * energy_scale + copper_term).clamp(0.0, 1.0);
-                let idx = ((intensity * ramp_max).round() as usize).min(ramp.len() - 1);
-                let color = if ascii {
-                    Color::Reset
-                } else {
-                    let r = ((0.5 + 0.5 * (intensity * 5.0 + t * 0.6).sin()) * 255.0) as u8;
-                    let g =
-                        ((0.5 + 0.5 * (intensity * 4.0 + 2.1 + copper * 2.0).sin()) * 255.0) as u8;
-                    let b =
-                        ((0.5 + 0.5 * (intensity * 3.5 + 4.2 + treble * 2.0).cos()) * 255.0) as u8;
-                    Color::Rgb(r, g, b)
-                };
-                if let Some(cell) = buf.cell_mut((x, y)) {
-                    cell.set_char(ramp[idx]).set_fg(color);
-                }
-            }
-        }
-    });
-
-    // Clean top-left tag
-    let tag = if reduced_motion {
-        " DEMOSCENE (STATIC) "
-    } else {
-        " DEMOSCENE COPPER+PLASMA "
-    };
-    buf.set_stringn(
-        area.x + 1,
-        area.y,
-        tag,
-        usize::from(area.width.saturating_sub(2)),
-        Style::default()
-            .fg(ink_flag(ascii, WARNING))
-            .add_modifier(Modifier::BOLD),
-    );
 }

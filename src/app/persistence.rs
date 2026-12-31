@@ -990,6 +990,7 @@ impl App {
         let id = self.storage.next_request;
         self.storage.pending_playlist = Some((id, name.clone(), op, self.storage.revision));
         if save {
+            self.playlists.request_id = id;
             browser.playlist_save(id, name, self.queue.clone(), overwrite);
         } else {
             browser.playlist_load(id, name);
