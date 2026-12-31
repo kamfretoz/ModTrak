@@ -1220,17 +1220,12 @@ fn build_footer_status(
     error: &str,
     now: Instant,
 ) -> (String, Color) {
-    let status_error = if matches!(&app.overlay, crate::app::Overlay::Bank(dialog)
+    let footer_msg = if matches!(&app.overlay, crate::app::Overlay::Bank(dialog)
         if matches!(&dialog.phase, crate::app::soundfont::Phase::Error(reason) if reason == error))
     {
         snapshot_error(snapshot, fault).unwrap_or_default()
     } else {
         error.to_owned()
-    };
-    let footer_msg = if app.pending_state() && !status_error.starts_with('!') {
-        format!("! Unsaved  {status_error}")
-    } else {
-        status_error
     };
     let added = app.add_highlight.is_some_and(|(_, until)| {
         now < until

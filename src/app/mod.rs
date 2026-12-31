@@ -1614,7 +1614,6 @@ impl App {
         self.custom_theme = None;
         self.apply_custom_theme();
         self.commit_state();
-        self.message = format!("Theme: {}", self.theme.label());
     }
 
     pub fn load_playlist_replace(&mut self, name: String) {
