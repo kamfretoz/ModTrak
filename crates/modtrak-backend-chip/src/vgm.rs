@@ -468,7 +468,7 @@ struct VgmHeader {
     gd3: Gd3Info,
 }
 
-struct YmfmYm2151Chip {
+pub(crate) struct YmfmYm2151Chip {
     ptr: *mut OpaqueYm2151,
     clock_hz: u32,
 }
@@ -487,7 +487,7 @@ impl Drop for YmfmYm2151Chip {
 }
 
 impl YmfmYm2151Chip {
-    fn new(sample_rate: u32, clock_hz: u32) -> Result<Self, ChipBackendError> {
+    pub(crate) fn new(sample_rate: u32, clock_hz: u32) -> Result<Self, ChipBackendError> {
         let clk = if clock_hz == 0 {
             DEFAULT_YM2151_CLOCK
         } else {
@@ -501,17 +501,17 @@ impl YmfmYm2151Chip {
         Ok(Self { ptr, clock_hz: clk })
     }
 
-    fn reset(&mut self, sample_rate: u32) {
+    pub(crate) fn reset(&mut self, sample_rate: u32) {
         // SAFETY: `self.ptr` is valid while `Self` is alive.
         unsafe { modtrak_ymfm_ym2151_reset(self.ptr, sample_rate, self.clock_hz) };
     }
 
-    fn write(&mut self, reg: u8, val: u8) {
+    pub(crate) fn write(&mut self, reg: u8, val: u8) {
         // SAFETY: `self.ptr` is valid while `Self` is alive.
         unsafe { modtrak_ymfm_ym2151_write(self.ptr, reg, val) };
     }
 
-    fn generate(&mut self) -> (f32, f32) {
+    pub(crate) fn generate(&mut self) -> (f32, f32) {
         let mut l = 0i16;
         let mut r = 0i16;
         // SAFETY: `self.ptr`, `l`, and `r` are valid for the call.
@@ -519,7 +519,7 @@ impl YmfmYm2151Chip {
         (f32::from(l) / 32768.0, f32::from(r) / 32768.0)
     }
 
-    fn sample_channels(&mut self, out: &mut [i16]) {
+    pub(crate) fn sample_channels(&mut self, out: &mut [i16]) {
         // SAFETY: `self.ptr` is valid and `out` buffer length is passed accurately.
         unsafe {
             modtrak_ymfm_ym2151_sample_channels(self.ptr, out.as_mut_ptr(), out.len() as i32)

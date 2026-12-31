@@ -544,21 +544,30 @@ impl TrackerBackend for XmpBackend {
 
         let mut rows = Vec::new();
         let mut selected_row_count = None;
-        if let Ok(order) = c_int::try_from(request.order) {
+        let resolved_pattern = request
+            .raw_pattern
+            .and_then(|pat| (pat < self.metadata.patterns).then(|| c_int::try_from(pat).ok()).flatten())
+            .or_else(|| {
+                c_int::try_from(request.order).ok().and_then(|order| {
+                    // SAFETY: `raw` is valid.
+                    let pat = unsafe { modtrak_xmp_order_pattern(raw, order) };
+                    (pat >= 0).then_some(pat)
+                })
+            });
+        if let Some(pattern) = resolved_pattern
+            && pattern >= 0
+        {
             // SAFETY: `raw` is valid.
-            let pattern = unsafe { modtrak_xmp_order_pattern(raw, order) };
-            if pattern >= 0 {
-                // SAFETY: `raw` is valid.
-                let row_count =
-                    usize::try_from(unsafe { modtrak_xmp_pattern_rows(raw, pattern) }).unwrap_or(0);
-                selected_row_count = Some(row_count);
-                let mut cell_buf = [0 as c_char; 32];
-                for row in request.first_row
-                    ..request
-                        .first_row
-                        .saturating_add(request.rows)
-                        .min(row_count)
-                {
+            let row_count =
+                usize::try_from(unsafe { modtrak_xmp_pattern_rows(raw, pattern) }).unwrap_or(0);
+            selected_row_count = Some(row_count);
+            let mut cell_buf = [0 as c_char; 32];
+            for row in request.first_row
+                ..request
+                    .first_row
+                    .saturating_add(request.rows)
+                    .min(row_count)
+            {
                     let Some(row_i32) = c_int::try_from(row).ok() else {
                         continue;
                     };
@@ -621,7 +630,6 @@ impl TrackerBackend for XmpBackend {
                     });
                 }
             }
-        }
         TrackerViewport {
             generation,
             request,

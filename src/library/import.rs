@@ -15,11 +15,14 @@ const TRACKER_EXTENSIONS: &[&str] = &[
     "zen", "zip", "gz", "bz2", "xz", "lha", "lzh", "mdz", "xmz", "s3z", "itz", "pp",
 ];
 
-const MIDI_EXTENSIONS: &[&str] = &["mid", "midi", "rmi", "smf"];
+const MIDI_EXTENSIONS: &[&str] = &[
+    "mid", "midi", "rmi", "smf", "kar", "mus", "xmi", "hmi", "hmp",
+];
 
 const CHIP_EXTENSIONS: &[&str] = &[
     "sid", "psid", "rsid", "ym", "sndh", "ahx", "hvl", "dro", "cmf", "hsc", "rad", "wlf", "vgm",
-    "vgz", "nsf", "nsfe", "spc", "gbs",
+    "vgz", "nsf", "nsfe", "spc", "gbs", "psg", "vtx", "ay", "pt3", "sap", "hes", "fur", "zsm",
+    "tfx", "mdat", "fc", "fc13", "fc14",
 ];
 
 const AMIGA_PREFIXES: &[&str] = &[

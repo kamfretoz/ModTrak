@@ -180,6 +180,7 @@ pub struct SnesChipBackend {
     metadata: ChipMetadata,
     sample_rate: u32,
     muted: [bool; 8],
+    echo_mute: bool,
     live_pitch_hi: [u8; 8],
     live_echo_vol_left: u8,
     live_echo_vol_right: u8,
@@ -283,6 +284,7 @@ impl SnesChipBackend {
             metadata,
             sample_rate,
             muted: [false; 8],
+            echo_mute: false,
             live_pitch_hi,
             live_echo_vol_left,
             live_echo_vol_right,
@@ -322,6 +324,10 @@ impl SnesChipBackend {
         self.apu.0.render(&mut l, &mut r, 1);
         let mut ch = [0.0f32; 8];
         if let Some(dsp) = self.apu.0.dsp.as_mut() {
+            if self.echo_mute {
+                dsp.set_register(0x2C, 0);
+                dsp.set_register(0x3C, 0);
+            }
             for (idx, hi) in self.live_pitch_hi.iter_mut().enumerate() {
                 *hi = dsp.get_register((idx as u8) * 16 + 3);
             }
@@ -609,6 +615,10 @@ impl ChipBackend for SnesChipBackend {
             dst.copy_from_slice(src);
         }
         count
+    }
+
+    fn apply_chip_dsp(&mut self, config: &modtrak_audio_core::ChipDspConfig) {
+        self.echo_mute = config.snes_echo_mute;
     }
 }
 

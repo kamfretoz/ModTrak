@@ -256,10 +256,15 @@ impl TrackerBackend for OpenMptBackend {
             .collect();
         let mut rows = Vec::new();
         let mut selected_row_count = None;
-        if let Some(pattern) = i32::try_from(request.order)
-            .ok()
-            .and_then(|order| self.module.order_pattern(order))
-        {
+        let resolved_pattern = request
+            .raw_pattern
+            .and_then(|pat| (pat < self.metadata.patterns).then(|| i32::try_from(pat).ok()).flatten())
+            .or_else(|| {
+                i32::try_from(request.order)
+                    .ok()
+                    .and_then(|order| self.module.order_pattern(order))
+            });
+        if let Some(pattern) = resolved_pattern {
             let row_count = usize::try_from(self.module.pattern_num_rows(pattern)).unwrap_or(0);
             selected_row_count = Some(row_count);
             if row_count != 0 {

@@ -69,6 +69,24 @@ fn bank_bytes(bank_id: u16) -> &'static [u8] {
         .1
 }
 
+pub fn validate_opl_bank_bytes(bytes: &[u8]) -> Result<(), MidiSynthError> {
+    if bytes.is_empty() {
+        return Err(MidiSynthError::Synthesizer(
+            "OPL patch bank file is empty".to_owned(),
+        ));
+    }
+    // SAFETY: `bytes` is a valid non-empty slice for the duration of the call.
+    let raw = unsafe { modtrak_ymfmidi_create(44_100, 1, bytes.as_ptr(), bytes.len()) };
+    if raw.is_null() {
+        return Err(MidiSynthError::Synthesizer(
+            "unsupported or malformed OPL patch bank (.wopl/.op2/.ad/.opl/.tmb)".to_owned(),
+        ));
+    }
+    // SAFETY: `raw` is non-null and owned by this validation call.
+    unsafe { modtrak_ymfmidi_destroy(raw) };
+    Ok(())
+}
+
 /// Construct, use, and drop on the same playback worker thread.
 pub struct YmfMidiBackend {
     ptr: NonNull<ModtrakYmfMidi>,
@@ -78,9 +96,12 @@ pub struct YmfMidiBackend {
 impl YmfMidiBackend {
     pub fn new(config: YmfMidiConfig, rate: u32) -> Result<Self, MidiSynthError> {
         validate_midi_sample_rate(rate)?;
-        let bank = bank_bytes(config.bank_id);
+        let bank = config
+            .custom_bank_bytes
+            .as_deref()
+            .unwrap_or_else(|| bank_bytes(config.bank_id));
         let chips = c_int::from(config.num_chips.max(1));
-        // SAFETY: Valid parameters and static WOPL bank slice passed to `modtrak_ymfmidi_create`.
+        // SAFETY: Valid parameters and patch bank slice passed to `modtrak_ymfmidi_create`.
         let raw = unsafe {
             modtrak_ymfmidi_create(c_long::from(rate as i32), chips, bank.as_ptr(), bank.len())
         };

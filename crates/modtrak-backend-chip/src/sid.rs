@@ -376,6 +376,7 @@ struct SidMachine {
     vic: Vic,
     shadow_regs: [u8; 32],
     voice_muted: [bool; 3],
+    filter_enabled: bool,
 }
 
 impl SidMachine {
@@ -388,7 +389,17 @@ impl SidMachine {
             vic: Vic::new(pal),
             shadow_regs: [0u8; 32],
             voice_muted: [false; 3],
+            filter_enabled: true,
         }
+    }
+
+    fn set_filter_enabled(&mut self, enabled: bool) {
+        if self.filter_enabled == enabled {
+            return;
+        }
+        self.filter_enabled = enabled;
+        let raw = self.shadow_regs[23];
+        self.sid.write(23, if enabled { raw } else { raw & 0xF0 });
     }
 
     fn set_voice_mute(&mut self, voice: usize, muted: bool) {
@@ -431,6 +442,8 @@ impl Bus for SidMachine {
                 } && self.voice_muted[voice]
                 {
                     self.sid.write(reg, 0);
+                } else if reg == 23 && !self.filter_enabled {
+                    self.sid.write(reg, value & 0xF0);
                 } else {
                     self.sid.write(reg, value);
                 }
@@ -1171,6 +1184,20 @@ impl ChipBackend for SidChipBackend {
             dst.copy_from_slice(src);
         }
         count
+    }
+
+    fn apply_chip_dsp(&mut self, config: &modtrak_audio_core::ChipDspConfig) {
+        self.machine.set_filter_enabled(config.sid_filter);
+        let target_pal = match config.sid_clock {
+            modtrak_audio_core::ChipClockOverride::Auto => self.header.pal,
+            modtrak_audio_core::ChipClockOverride::Pal => true,
+            modtrak_audio_core::ChipClockOverride::Ntsc => false,
+        };
+        if target_pal != self.header.pal {
+            self.header.pal = target_pal;
+            let _ = self.reset_subsong(self.subsong);
+            self.machine.set_filter_enabled(config.sid_filter);
+        }
     }
 }
 

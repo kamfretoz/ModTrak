@@ -1040,20 +1040,29 @@ impl<E: EngineFfi> TrackerBackend for ReplayerDecoder<E> {
 
         let mut rows = Vec::new();
         let mut selected_row_count = None;
-        if let Ok(order_i32) = i32::try_from(request.order) {
+        let resolved_pattern = request
+            .raw_pattern
+            .and_then(|pat| (pat < self.metadata.patterns).then(|| i32::try_from(pat).ok()).flatten())
+            .or_else(|| {
+                i32::try_from(request.order).ok().and_then(|order_i32| {
+                    // SAFETY: `ptr` is valid.
+                    let pat = unsafe { E::order_pattern(ptr.as_ptr(), order_i32) };
+                    (pat >= 0).then_some(pat)
+                })
+            });
+        if let Some(pattern) = resolved_pattern
+            && pattern >= 0
+        {
             // SAFETY: `ptr` is valid.
-            let pattern = unsafe { E::order_pattern(ptr.as_ptr(), order_i32) };
-            if pattern >= 0 {
-                // SAFETY: `ptr` is valid.
-                let row_count =
-                    usize::try_from(unsafe { E::pattern_rows(ptr.as_ptr(), pattern) }).unwrap_or(0);
-                selected_row_count = Some(row_count);
-                for row in request.first_row
-                    ..request
-                        .first_row
-                        .saturating_add(request.rows)
-                        .min(row_count)
-                {
+            let row_count =
+                usize::try_from(unsafe { E::pattern_rows(ptr.as_ptr(), pattern) }).unwrap_or(0);
+            selected_row_count = Some(row_count);
+            for row in request.first_row
+                ..request
+                    .first_row
+                    .saturating_add(request.rows)
+                    .min(row_count)
+            {
                     let Ok(row_i32) = i32::try_from(row) else {
                         continue;
                     };
@@ -1102,7 +1111,6 @@ impl<E: EngineFfi> TrackerBackend for ReplayerDecoder<E> {
                     });
                 }
             }
-        }
 
         TrackerViewport {
             generation,
