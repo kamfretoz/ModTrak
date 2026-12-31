@@ -29,6 +29,25 @@ fn format_note_name(pitch: u8) -> String {
     format!("{name}{oct}")
 }
 
+fn format_vol_cell(vol: Option<u8>, wide_bar: bool, ascii: bool) -> String {
+    match (vol, wide_bar) {
+        (None, true) => "  --     ".to_owned(),
+        (None, false) => " --".to_owned(),
+        (Some(v), false) => format!("{v:3}"),
+        (Some(v), true) => {
+            let filled = ((usize::from(v) * 5 + 63) / 127).min(5);
+            let on = if ascii { '#' } else { '█' };
+            let off = if ascii { '.' } else { '░' };
+            let mut s = String::with_capacity(10);
+            for i in 0..5 {
+                s.push(if i < filled { on } else { off });
+            }
+            let _ = std::fmt::Write::write_fmt(&mut s, format_args!(" {v:3}"));
+            s
+        }
+    }
+}
+
 fn format_pan(pan: Option<u8>) -> String {
     match pan {
         None => "--".to_owned(),
@@ -98,6 +117,7 @@ pub(super) fn render(
     }
 
     let full_cols = area.width >= 105;
+    let wide_vol = area.width >= 120;
     let mid_cols = area.width >= 80 && !full_cols;
     let show_log = area.width >= 80 && area.height >= 20;
 
@@ -127,10 +147,15 @@ pub(super) fn render(
     let rows: Vec<Row<'_>> = channels
         .iter()
         .map(|&ch| {
-            let muted = (params.muted_mask & (1_u64 << ch)) != 0;
             let soloed = (params.solo_mask & (1_u64 << ch)) != 0;
+            let muted =
+                ((params.muted_mask & (1_u64 << ch)) != 0) || (params.solo_mask != 0 && !soloed);
             let selected = state.channel == Some(ch);
-            let cursor = if selected { ">" } else { " " };
+            let cursor = if selected {
+                if params.flags.ascii { ">" } else { "▸" }
+            } else {
+                " "
+            };
             let flag = if muted {
                 "M"
             } else if soloed {
@@ -170,10 +195,11 @@ pub(super) fn render(
                 format!("{msb:03}:{lsb:03}")
             };
 
-            let vol = params
-                .notes
-                .channel_cc_at(ch, 7, now_secs)
-                .map_or_else(|| " --".to_owned(), |v| format!("{v:3}"));
+            let vol = format_vol_cell(
+                params.notes.channel_cc_at(ch, 7, now_secs),
+                full_cols && wide_vol,
+                params.flags.ascii,
+            );
             let exp = params
                 .notes
                 .channel_cc_at(ch, 11, now_secs)
@@ -220,8 +246,10 @@ pub(super) fn render(
                 FOCUS
             } else if !active_notes[usize::from(ch)].is_empty() {
                 PLAYING
-            } else if soloed {
+            } else if soloed || ch == 9 {
                 WARNING
+            } else if ch % 2 == 1 {
+                INFO
             } else {
                 TEXT
             };
@@ -278,7 +306,7 @@ pub(super) fn render(
             C::Length(5),
             C::Length(17),
             C::Length(13),
-            C::Length(4),
+            C::Length(if wide_vol { 10 } else { 4 }),
             C::Length(4),
             C::Length(4),
             C::Length(4),

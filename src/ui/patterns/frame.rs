@@ -32,6 +32,9 @@ pub(in crate::ui) struct TimelinePanelView<'a> {
     pub frozen: bool,
     pub windowed: bool,
     pub density: UiDensity,
+    pub hex_rows: bool,
+    pub rows_per_beat: u8,
+    pub rows_per_bar: u8,
     pub now: Instant,
     pub audible: Option<AudiblePosition>,
     pub snapshot: Option<&'a Snapshot>,
@@ -48,8 +51,6 @@ pub(in crate::ui) struct TimelinePanelView<'a> {
     pub bookmarks: &'a [crate::persistence::TrackBookmark],
     pub dsp: Option<&'a modtrak_audio_core::dsp::TrackerDspConfig>,
     pub engine_badge: Option<&'a str>,
-    pub midi_loop_policy: modtrak_audio_core::MidiLoopPolicy,
-    pub user_ab_loop: bool,
     pub midi_backend: Option<modtrak_audio_core::MidiBackendId>,
     pub soundfont_info: Option<&'a modtrak_audio_core::midi::SoundFontInfo>,
     pub cached_viewports: &'a [TrackerViewport],
@@ -61,7 +62,7 @@ struct TimelineChrome {
     hints: Vec<(&'static str, &'static str)>,
     default_status: Option<String>,
     center_bottom: Option<(String, Color)>,
-    midi_mode_span: Option<(u16, u16)>,
+    midi_subview_spans: Vec<(u16, u16, super::MidiSubView)>,
     subview_spans: Vec<(u16, u16, TrackerSubView)>,
 }
 
@@ -134,18 +135,19 @@ pub(in crate::ui) fn render<'a>(
         }
     }
 
-    if let Some((off, w)) = chrome.midi_mode_span
-        && (view.windowed || chassis.is_some())
-    {
+    if !chrome.midi_subview_spans.is_empty() && (view.windowed || chassis.is_some()) {
         let bar_y = chassis.map_or(area.y, |c| c.divider_y);
-        let mx = area.x.saturating_add(3).saturating_add(off);
         let limit = chassis.map_or(area.right().saturating_sub(2), |c| {
             c.bend_x
                 .saturating_sub(1)
                 .min(area.right().saturating_sub(2))
         });
-        if mx < limit {
-            hit.midi_mode_toggle = Some(Rect::new(mx, bar_y, w.min(limit - mx), 1));
+        for &(off, w, subview) in &chrome.midi_subview_spans {
+            let mx = area.x.saturating_add(3).saturating_add(off);
+            if mx < limit {
+                hit.midi_subview_tabs
+                    .push((Rect::new(mx, bar_y, w.min(limit - mx), 1), subview));
+            }
         }
     }
     if !chrome.subview_spans.is_empty() && (view.windowed || chassis.is_some()) {
@@ -191,6 +193,14 @@ pub(in crate::ui) fn render<'a>(
     let inner = crate::ui::density::panel_inner(inner, view.density);
     hit.body = inner;
 
+    let vu_left_slice = pos.as_ref().map_or(&[][..], |p| {
+        let len = usize::from(p.channel_vu_len).min(p.channel_vu_left.len());
+        &p.channel_vu_left[..len]
+    });
+    let vu_right_slice = pos.as_ref().map_or(&[][..], |p| {
+        let len = usize::from(p.channel_vu_len).min(p.channel_vu_right.len());
+        &p.channel_vu_right[..len]
+    });
     let extras = TrackerExtras {
         tempo: pos.map_or(0, |p| p.tempo.max(0)),
         speed: pos.map_or(0, |p| p.speed.max(0)),
@@ -199,6 +209,9 @@ pub(in crate::ui) fn render<'a>(
         subsong_index: view.subsong_index,
         subsong_count: meta.map_or(1, |m| m.subsongs.len().max(1)),
         channel_vu: vu_slice,
+        channel_vu_left: vu_left_slice,
+        channel_vu_right: vu_right_slice,
+        has_stereo_vu: pos.is_some_and(|p| p.has_stereo_vu),
         muted_mask: view.muted_mask,
         solo_mask: view.solo_mask,
         format_short: meta.map_or("", |m| m.extra.format_short.as_str()),
@@ -206,6 +219,8 @@ pub(in crate::ui) fn render<'a>(
         channel_telemetry: view.channel_telemetry,
         instrument_names: meta.map_or(&[][..], |m| m.instruments.as_slice()),
         sample_names: meta.map_or(&[][..], |m| m.samples.as_slice()),
+        channel_names: meta.map_or(&[][..], |m| m.channel_names.as_slice()),
+        pattern_names: meta.map_or(&[][..], |m| m.pattern_names.as_slice()),
         bookmarks: view.bookmarks,
         dsp: view.dsp,
         global_volume: pos.and_then(|p| p.global_volume),
@@ -271,7 +286,11 @@ pub(in crate::ui) fn render<'a>(
                 flags: TimelineStyle {
                     ascii: view.ascii_mode,
                     focused: true,
+                    reduced_motion: view.reduced_motion,
                     density: view.density,
+                    hex_rows: view.hex_rows,
+                    rows_per_beat: view.rows_per_beat,
+                    rows_per_bar: view.rows_per_bar,
                 },
                 gfx: view.gfx.as_deref_mut(),
             },
@@ -501,57 +520,57 @@ fn build_chrome(
                 hints,
                 default_status,
                 center_bottom,
-                midi_mode_span: None,
+                midi_subview_spans: Vec::new(),
                 subview_spans,
             }
         }
         TimelineSource::Midi { notes, .. } => {
             let wide = area.width >= 100;
-            let mode_label = match state.midi_subview {
-                super::MidiSubView::Roll => "[Roll] | Notes | Matrix (key-held)",
-                super::MidiSubView::Notes => "Roll | [Notes] | Matrix (key-held)",
-                super::MidiSubView::Matrix => "Roll | Notes | [Matrix] (key-held)",
-            };
-            let prefix = format!("MIDI {dot} {track_name} {dot} ");
-            let mode_off = display_width(&prefix) as u16;
-            let mode_w = display_width(mode_label) as u16;
+            let tab_sep = if view.ascii_mode { " | " } else { " · " };
+            let tabs = [
+                (super::MidiSubView::Roll, "Roll"),
+                (super::MidiSubView::Notes, "Notes"),
+                (super::MidiSubView::Matrix, "Matrix"),
+            ];
+            let mut top_left = "MIDI  ".to_owned();
+            let mut midi_subview_spans = Vec::with_capacity(tabs.len());
+            for (i, (tab, lbl)) in tabs.iter().enumerate() {
+                if i > 0 {
+                    top_left.push_str(tab_sep);
+                }
+                let off = display_width(&top_left) as u16;
+                let tok = if *tab == state.midi_subview {
+                    format!("[{lbl}]")
+                } else {
+                    (*lbl).to_owned()
+                };
+                let w = display_width(&tok) as u16;
+                top_left.push_str(&tok);
+                midi_subview_spans.push((off, w, *tab));
+            }
             let now_secs = view
                 .audible
                 .and_then(AudiblePosition::seconds)
                 .unwrap_or(0.0);
-            let bpm = notes.tempo_at(now_secs);
-            let (num, den) = notes.time_sig_at(now_secs);
             let poly = notes.active_polyphony_at(now_secs);
             let mode_tag = notes
                 .midi_mode()
                 .map(|m| format!(" {dot} {}", m.label()))
                 .unwrap_or_default();
-            let top_left = format!(
-                "{prefix}{mode_label} {dot} {:.0}s {dot} {bpm:.0} BPM {num}/{den}{mode_tag}",
-                state.window_seconds()
-            );
             let ch_str = state
                 .channel
                 .map_or_else(|| "All".to_owned(), |c| format!("{}", c + 1));
             let ch_label = if wide { "Channel" } else { "Ch" };
             let start = format_seconds_mmss(state.start_seconds);
             let end = format_seconds_mmss(state.start_seconds + state.window_seconds());
-            let loop_badge = if !view.user_ab_loop
-                && view.midi_loop_policy != modtrak_audio_core::MidiLoopPolicy::Off
-                && let Some(lp) = notes.loop_points()
-            {
-                let suffix =
-                    if view.midi_loop_policy == modtrak_audio_core::MidiLoopPolicy::Infinite {
-                        " ∞"
-                    } else {
-                        ""
-                    };
-                format!(" {dot} LOOP:{}{suffix}", lp.kind.badge_label())
+            let density_tag = if state.compact_pitch && !view.ascii_mode {
+                " 2x"
             } else {
-                String::new()
+                ""
             };
             let default_status = Some(format!(
-                "{ch_label} {ch_str} {dot} Poly {poly:02} {dot} {start}-{end}{loop_badge}"
+                "{ch_label} {ch_str} {dot} Poly {poly:02} {dot} {:.0}s{density_tag} {dot} {start}-{end}{mode_tag}",
+                state.window_seconds()
             ));
             let f6_label = match state.midi_subview {
                 super::MidiSubView::Roll => "notes",
@@ -564,6 +583,9 @@ fn build_chrome(
                 ("c", "channel"),
                 ("M/S/U", "mute"),
             ];
+            if state.midi_subview == super::MidiSubView::Roll && wide && !view.ascii_mode {
+                hints.push(("H", "2x"));
+            }
             if state.channel.is_some() && wide {
                 hints.push(("0", "all"));
             }
@@ -574,7 +596,7 @@ fn build_chrome(
                 hints,
                 default_status,
                 center_bottom,
-                midi_mode_span: Some((mode_off, mode_w)),
+                midi_subview_spans,
                 subview_spans: Vec::new(),
             }
         }
@@ -619,7 +641,7 @@ fn build_chrome(
                 hints,
                 default_status: Some(safe_text(&tele.filter_summary).into_owned()),
                 center_bottom,
-                midi_mode_span: None,
+                midi_subview_spans: Vec::new(),
                 subview_spans: Vec::new(),
             }
         }
@@ -628,7 +650,7 @@ fn build_chrome(
             hints: vec![("?", "help")],
             default_status: view.engine_badge.map(str::to_owned),
             center_bottom: None,
-            midi_mode_span: None,
+            midi_subview_spans: Vec::new(),
             subview_spans: Vec::new(),
         },
     }

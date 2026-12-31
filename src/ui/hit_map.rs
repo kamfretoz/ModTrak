@@ -85,8 +85,8 @@ pub struct TimelineHit {
     pub orders: Vec<(Rect, usize)>,
     pub channel_headers: Vec<(Rect, usize)>,
     pub subview_tabs: Vec<(Rect, crate::ui::timeline::TrackerSubView)>,
+    pub midi_subview_tabs: Vec<(Rect, crate::ui::timeline::MidiSubView)>,
     pub follow_badge: Option<Rect>,
-    pub midi_mode_toggle: Option<Rect>,
 }
 
 #[derive(Debug, Clone, Default)]

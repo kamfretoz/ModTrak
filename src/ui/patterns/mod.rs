@@ -44,6 +44,9 @@ pub(crate) struct TrackerExtras<'a> {
     pub subsong_index: usize,
     pub subsong_count: usize,
     pub channel_vu: &'a [u8],
+    pub channel_vu_left: &'a [u8],
+    pub channel_vu_right: &'a [u8],
+    pub has_stereo_vu: bool,
     pub muted_mask: u64,
     pub solo_mask: u64,
     pub format_short: &'a str,
@@ -51,6 +54,8 @@ pub(crate) struct TrackerExtras<'a> {
     pub channel_telemetry: &'a [crate::audio::tracker::ChannelTelemetry],
     pub instrument_names: &'a [String],
     pub sample_names: &'a [String],
+    pub channel_names: &'a [String],
+    pub pattern_names: &'a [String],
     pub bookmarks: &'a [crate::persistence::TrackBookmark],
     pub dsp: Option<&'a modtrak_audio_core::dsp::TrackerDspConfig>,
     pub global_volume: Option<u16>,
@@ -131,11 +136,29 @@ pub enum TimelineSource<'a> {
     Unavailable,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub struct TimelineStyle {
     pub ascii: bool,
     pub focused: bool,
+    pub reduced_motion: bool,
     pub density: crate::persistence::UiDensity,
+    pub hex_rows: bool,
+    pub rows_per_beat: u8,
+    pub rows_per_bar: u8,
+}
+
+impl Default for TimelineStyle {
+    fn default() -> Self {
+        Self {
+            ascii: false,
+            focused: false,
+            reduced_motion: false,
+            density: crate::persistence::UiDensity::Normal,
+            hex_rows: false,
+            rows_per_beat: 4,
+            rows_per_bar: 16,
+        }
+    }
 }
 
 /// View state only: navigation never invokes transport seek, file writes or decoder methods.
@@ -215,6 +238,7 @@ pub struct TimelineState {
     pub follow: bool,
     pub start_seconds: f64,
     pub top_pitch: u8,
+    pub pitch_manual: bool,
     pub channel: Option<u8>,
     pub order: usize,
     pub row: usize,
@@ -297,6 +321,7 @@ impl Default for TimelineState {
             follow: true,
             start_seconds: 0.0,
             top_pitch: 72,
+            pitch_manual: false,
             channel: None,
             order: 0,
             row: 0,
@@ -397,6 +422,7 @@ impl TimelineState {
     }
     pub fn home(&mut self) {
         self.follow = true;
+        self.pitch_manual = false;
         self.note_scroll = 0;
     }
     pub fn pan(&mut self, direction: i32) {
@@ -407,6 +433,7 @@ impl TimelineState {
     }
     pub fn scroll_pitch(&mut self, direction: i32) {
         self.follow = false;
+        self.pitch_manual = true;
         self.top_pitch = i32::from(self.top_pitch)
             .saturating_add(direction)
             .clamp(0, 127) as u8;

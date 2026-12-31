@@ -1021,8 +1021,15 @@ fn handle_left_click(app: &mut App, mouse: MouseEvent, pos: Position) {
             app.timeline.state.toggle_follow();
             return;
         }
-        if thit.midi_mode_toggle.is_some_and(|rect| rect.contains(pos)) {
-            app.timeline.state.toggle_notes_table();
+        if let Some((_, subview)) = thit
+            .midi_subview_tabs
+            .iter()
+            .find(|(rect, _)| rect.contains(pos))
+            .copied()
+        {
+            app.timeline.state.midi_subview = subview;
+            app.timeline.state.note_scroll = 0;
+            app.timeline.state.note_offset.set(0);
             return;
         }
         if let Some((_, subview)) = thit

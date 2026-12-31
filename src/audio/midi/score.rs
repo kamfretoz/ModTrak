@@ -151,6 +151,7 @@ pub mod midi {
         midi_mode: Option<MidiMode>,
         loop_points: Option<smf::MidiLoopPointsSeconds>,
         channel_used_mask: u16,
+        pitch_range: Option<(u8, u8)>,
     }
 
     impl MidiTimeline {
@@ -353,10 +354,22 @@ pub mod midi {
             );
             let mut max_end_prefix = Vec::with_capacity(notes.len());
             let mut max_end = 0.0_f64;
+            let mut melodic_hist = [0u32; 128];
+            let mut melodic_total = 0u32;
+            let mut any_range: Option<(u8, u8)> = None;
             for note in &notes {
                 max_end = max_end.max(note.end_seconds);
                 max_end_prefix.push(max_end);
+                any_range = Some(match any_range {
+                    Some((lo, hi)) => (lo.min(note.pitch), hi.max(note.pitch)),
+                    None => (note.pitch, note.pitch),
+                });
+                if note.channel != 9 {
+                    melodic_hist[usize::from(note.pitch & 0x7F)] += 1;
+                    melodic_total += 1;
+                }
             }
+            let pitch_range = percentile_pitch_range(&melodic_hist, melodic_total).or(any_range);
             let bars = build_bar_lines(&tempos, &time_sigs, duration_seconds);
             let loop_points = loop_scanner.finish(duration_seconds);
             Ok(Self {
@@ -376,6 +389,7 @@ pub mod midi {
                 midi_mode,
                 loop_points,
                 channel_used_mask,
+                pitch_range,
             })
         }
 
@@ -396,6 +410,9 @@ pub mod midi {
         }
         pub const fn channel_used_mask(&self) -> u16 {
             self.channel_used_mask
+        }
+        pub const fn pitch_range(&self) -> Option<(u8, u8)> {
+            self.pitch_range
         }
 
         pub fn tempo_at(&self, seconds: f64) -> f64 {
@@ -481,6 +498,37 @@ pub mod midi {
                 .take_while(move |note| note.start_seconds < end)
                 .filter(move |note| note.end_seconds > start || note.start_seconds == start)
         }
+    }
+
+    fn percentile_pitch_range(hist: &[u32; 128], total: u32) -> Option<(u8, u8)> {
+        if total == 0 {
+            return None;
+        }
+        // Trim the extreme 5% tails on normal-length tracks so a handful of high bell/glock
+        // notes or sub-bass hits don't push the main melody and bassline off-screen.
+        let trim = if total >= 20 { total / 20 } else { 0 };
+        let lo_target = trim;
+        let hi_target = total.saturating_sub(1 + trim);
+        let mut seen = 0u32;
+        let mut lo = 0u8;
+        let mut hi = 127u8;
+        let mut found_lo = false;
+        for (pitch, &count) in hist.iter().enumerate() {
+            if count == 0 {
+                continue;
+            }
+            let next_seen = seen + count;
+            if !found_lo && next_seen > lo_target {
+                lo = pitch as u8;
+                found_lo = true;
+            }
+            if next_seen > hi_target {
+                hi = pitch as u8;
+                break;
+            }
+            seen = next_seen;
+        }
+        Some((lo, hi.max(lo)))
     }
 
     fn detect_sysex_mode(data: &[u8]) -> Option<MidiMode> {

@@ -1,11 +1,25 @@
-use super::{FOCUS, MUTED, PITCHES, PLAYING, TEXT, TimelineState, TimelineStyle, ink, line};
-use crate::audio::midi::score::midi::MidiTimeline;
+use super::{
+    FOCUS, INFO, MUTED, PITCHES, PLAYING, TEXT, TimelineState, TimelineStyle, WARNING, ink, line,
+};
+use crate::audio::midi::score::midi::{MidiTimeline, gm_program_name};
 use ratatui::{
     Frame,
     layout::{Constraint, Rect},
     style::{Modifier, Style},
     widgets::{Cell, Row, Table, TableState},
 };
+
+fn format_vel_bar(vel: u8, ascii: bool) -> String {
+    let filled = ((usize::from(vel) * 5 + 63) / 127).min(5);
+    let mut out = String::with_capacity(10);
+    let on = if ascii { '#' } else { '█' };
+    let off = if ascii { '.' } else { '░' };
+    for i in 0..5 {
+        out.push(if i < filled { on } else { off });
+    }
+    let _ = std::fmt::Write::write_fmt(&mut out, format_args!(" {vel:3}"));
+    out
+}
 
 pub(super) fn render(
     state: &mut TimelineState,
@@ -27,6 +41,7 @@ pub(super) fn render(
     let start = state.start_seconds.max(0.0);
     let end = start + window;
     let compact = area.width < 55;
+    let wide = area.width >= 88;
     let visible: Vec<_> = notes
         .viewport(start, end)
         .filter(|note| state.channel.is_none_or(|channel| note.channel == channel))
@@ -35,8 +50,8 @@ pub(super) fn render(
         height: area.height.saturating_sub(1),
         ..area
     };
-    let widths = if compact {
-        [
+    let widths: Vec<Constraint> = if compact {
+        vec![
             Constraint::Length(4),
             Constraint::Length(6),
             Constraint::Length(6),
@@ -44,16 +59,45 @@ pub(super) fn render(
             Constraint::Length(2),
             Constraint::Length(3),
         ]
-    } else {
-        [
+    } else if wide {
+        vec![
             Constraint::Length(6),
-            Constraint::Length(9),
-            Constraint::Length(9),
             Constraint::Length(8),
+            Constraint::Length(8),
+            Constraint::Length(7),
+            Constraint::Length(6),
+            Constraint::Length(4),
+            Constraint::Length(10),
+            Constraint::Fill(1),
+        ]
+    } else {
+        vec![
+            Constraint::Length(6),
+            Constraint::Length(8),
+            Constraint::Length(8),
+            Constraint::Length(6),
+            Constraint::Length(6),
             Constraint::Length(4),
             Constraint::Length(4),
+            Constraint::Fill(1),
         ]
     };
+    let header_cols: Vec<&str> = if compact {
+        vec!["ROW", "ONSET", "END", "PITCH", "CH", "VEL"]
+    } else {
+        vec![
+            "ROW",
+            "ONSET",
+            "END",
+            "DUR",
+            "PITCH",
+            "CH",
+            "VEL",
+            "INSTRUMENT",
+        ]
+    };
+    let cursor_ch = if flags.ascii { '>' } else { '▸' };
+    let active_ch = if flags.ascii { '*' } else { '●' };
     let rows = visible.iter().enumerate().map(|(index, note)| {
         let active = audible.is_some_and(|now| note.start_seconds <= now && now < note.end_seconds);
         let pitch = format!(
@@ -63,26 +107,65 @@ pub(super) fn render(
         );
         let marker = format!(
             "{}{}{}",
-            if index == state.note_scroll { '>' } else { ' ' },
-            if active { '*' } else { ' ' },
+            if index == state.note_scroll {
+                cursor_ch
+            } else {
+                ' '
+            },
+            if active { active_ch } else { ' ' },
             index + 1
         );
-        Row::new([
-            Cell::from(marker),
-            Cell::from(format!("{:.2}", note.start_seconds)),
-            Cell::from(format!("{:.2}", note.end_seconds)),
-            Cell::from(pitch),
-            Cell::from(format!("{}", note.channel + 1)),
-            Cell::from(format!("{}", note.velocity)),
-        ])
-        .style(Style::default().fg(ink(if active { PLAYING } else { TEXT }, flags.ascii)))
+        let row_color = if active {
+            PLAYING
+        } else if note.channel == 9 {
+            WARNING
+        } else if note.channel % 2 == 1 {
+            INFO
+        } else {
+            TEXT
+        };
+        let cells = if compact {
+            vec![
+                Cell::from(marker),
+                Cell::from(format!("{:.2}", note.start_seconds)),
+                Cell::from(format!("{:.2}", note.end_seconds)),
+                Cell::from(pitch),
+                Cell::from(format!("{}", note.channel + 1)),
+                Cell::from(format!("{}", note.velocity)),
+            ]
+        } else {
+            let dur = (note.end_seconds - note.start_seconds).max(0.0);
+            let inst = if note.channel == 9 {
+                "Drums"
+            } else {
+                notes
+                    .channel_program_at(note.channel, note.start_seconds)
+                    .map_or("Piano", |(p, _, _)| gm_program_name(p))
+            };
+            let vel_cell = if wide {
+                format_vel_bar(note.velocity, flags.ascii)
+            } else {
+                format!("{:3}", note.velocity)
+            };
+            vec![
+                Cell::from(marker),
+                Cell::from(format!("{:.2}", note.start_seconds)),
+                Cell::from(format!("{:.2}", note.end_seconds)),
+                Cell::from(format!("{dur:.2}s")),
+                Cell::from(pitch),
+                Cell::from(format!("{:02}", note.channel + 1)),
+                Cell::from(vel_cell),
+                Cell::from(inst),
+            ]
+        };
+        Row::new(cells).style(Style::default().fg(ink(row_color, flags.ascii)))
     });
     let table = Table::new(rows, widths)
         .column_spacing(1)
         .header(
-            Row::new(["ROW", "ONSET", "END", "PITCH", "CH", "VEL"]).style(
+            Row::new(header_cols).style(
                 Style::default()
-                    .fg(ink(TEXT, flags.ascii))
+                    .fg(ink(MUTED, flags.ascii))
                     .add_modifier(Modifier::BOLD),
             ),
         )
