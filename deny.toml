@@ -28,6 +28,7 @@ allow = [
     "WTFPL",
     "Zlib",
     "0BSD",
+    "bzip2-1.0.6",
 ]
 
 [bans]
