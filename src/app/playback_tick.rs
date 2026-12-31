@@ -400,10 +400,16 @@ impl App {
         if self.visual_deck && self.deck_panel_policy != crate::persistence::DeckPanelPolicy::Off {
             match self.deck_scope_mode {
                 crate::persistence::DeckScopeMode::XyScope
-                | crate::persistence::DeckScopeMode::CrtScope => flags |= DEMAND_XY,
-                crate::persistence::DeckScopeMode::RadialSpectrum => flags |= DEMAND_SPECTRUM,
+                | crate::persistence::DeckScopeMode::CrtScope
+                | crate::persistence::DeckScopeMode::PolarWave
+                | crate::persistence::DeckScopeMode::PhaseRadar => flags |= DEMAND_XY,
+                crate::persistence::DeckScopeMode::RadialSpectrum
+                | crate::persistence::DeckScopeMode::RadarSweep
+                | crate::persistence::DeckScopeMode::ChromaWheel => flags |= DEMAND_SPECTRUM,
                 crate::persistence::DeckScopeMode::TapeReel
-                | crate::persistence::DeckScopeMode::ArcVu => {}
+                | crate::persistence::DeckScopeMode::ArcVu
+                | crate::persistence::DeckScopeMode::Vinyl
+                | crate::persistence::DeckScopeMode::BeatRipples => {}
             }
             let center_shows_mini_viz = matches!(
                 self.deck_panel_policy,

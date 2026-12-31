@@ -148,6 +148,7 @@ pub(in crate::ui) fn render_deck(
                 .snapshot
                 .and_then(|s| s.tracker_position.map(|tp| tp.tempo as f32))
                 .filter(|b| *b > 0.0),
+            sample_rate: view.snapshot.map_or(48_000, |s| s.sample_rate.max(1)),
             status: view.status,
             frozen: view.frozen,
             reduced_motion: view.reduced_motion,

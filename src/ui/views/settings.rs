@@ -1175,6 +1175,12 @@ fn setting_value_note(app: &App, id: SettingId) -> Option<String> {
                 DeckScopeMode::ArcVu => "Concentric L/R VFD peak arc meter",
                 DeckScopeMode::CrtScope => "Triggered circular CRT waveform",
                 DeckScopeMode::RadialSpectrum => "24-band radial VFD spectrum ring",
+                DeckScopeMode::Vinyl => "Spinning turntable disc & progress tonearm",
+                DeckScopeMode::PolarWave => "360-degree closed circular waveform ring",
+                DeckScopeMode::PhaseRadar => "Stereo balance vector & phase correlation dial",
+                DeckScopeMode::BeatRipples => "BPM and transient VFD sonar ripples",
+                DeckScopeMode::RadarSweep => "Rotating VFD radar sweep with spectrum blips",
+                DeckScopeMode::ChromaWheel => "12-bin Circle of Fifths harmonic pitch wheel",
             };
             Some(note.to_owned())
         }

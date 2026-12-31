@@ -64,15 +64,27 @@ pub enum DeckScopeMode {
     ArcVu,
     CrtScope,
     RadialSpectrum,
+    Vinyl,
+    PolarWave,
+    PhaseRadar,
+    BeatRipples,
+    RadarSweep,
+    ChromaWheel,
 }
 
 impl DeckScopeMode {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 11] = [
         Self::XyScope,
         Self::TapeReel,
         Self::ArcVu,
         Self::CrtScope,
         Self::RadialSpectrum,
+        Self::Vinyl,
+        Self::PolarWave,
+        Self::PhaseRadar,
+        Self::BeatRipples,
+        Self::RadarSweep,
+        Self::ChromaWheel,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -82,6 +94,12 @@ impl DeckScopeMode {
             Self::ArcVu => "Arc VU",
             Self::CrtScope => "CRT Scope",
             Self::RadialSpectrum => "Radial EQ",
+            Self::Vinyl => "Vinyl",
+            Self::PolarWave => "Polar Wave",
+            Self::PhaseRadar => "Phase Radar",
+            Self::BeatRipples => "Beat Ripples",
+            Self::RadarSweep => "Radar Sweep",
+            Self::ChromaWheel => "Chroma Wheel",
         }
     }
 
