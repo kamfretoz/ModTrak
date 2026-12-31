@@ -66,6 +66,7 @@ pub enum Track {
         engine: MidiEngineChoice,
         bank: Option<PathBuf>,
         opl_bank: u16,
+        custom_opl_bank: Option<PathBuf>,
         midi_out_port: Option<String>,
     },
     Chip {
@@ -89,6 +90,7 @@ impl Track {
             engine: MidiEngineChoice::Auto,
             bank: Some(bank),
             opl_bank: 0,
+            custom_opl_bank: None,
             midi_out_port: None,
         }
     }
@@ -153,6 +155,13 @@ pub enum Command {
     AllNotesOff,
     MidiPanic,
     SetExtraBanks(Vec<PathBuf>),
+    StartRecording(PathBuf),
+    StopRecording,
+    QueueOrder(Option<usize>),
+    StepSingleRow {
+        order: usize,
+        row: usize,
+    },
     Quit,
 }
 
@@ -202,6 +211,18 @@ enum Decoder {
     Chip(ChipPlayback),
 }
 
+fn load_custom_opl_bank_bytes(
+    path: Option<&Path>,
+) -> Result<Option<Arc<[u8]>>, PlaybackFailure> {
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    const MAX_OPL_BANK_BYTES: u64 = 4 * 1024 * 1024;
+    let bytes = super::read::read_bounded_regular(path, MAX_OPL_BANK_BYTES)
+        .map_err(MidiError::File)?;
+    Ok(Some(Arc::from(bytes)))
+}
+
 fn open_track(track: &Track, rate: u32) -> Result<Decoder, PlaybackFailure> {
     match track {
         Track::Tracker { path, engine } => Tracker::load_with_engine(path, rate, *engine)
@@ -227,6 +248,7 @@ fn open_track(track: &Track, rate: u32) -> Result<Decoder, PlaybackFailure> {
             engine,
             bank,
             opl_bank,
+            custom_opl_bank,
             midi_out_port,
         } => {
             let resolved =
@@ -252,16 +274,20 @@ fn open_track(track: &Track, rate: u32) -> Result<Decoder, PlaybackFailure> {
                         }
                     })
                 }
-                MidiBackendId::YmfMidi => MidiPlayback::open_with_spec(
-                    path,
-                    &MidiSynthSpec::YmfMidi(YmfMidiConfig {
-                        bank_id: *opl_bank,
-                        num_chips: 4,
-                    }),
-                    rate,
-                )
-                .map(Decoder::Midi)
-                .map_err(Into::into),
+                MidiBackendId::YmfMidi => {
+                    let custom_bank_bytes = load_custom_opl_bank_bytes(custom_opl_bank.as_deref())?;
+                    MidiPlayback::open_with_spec(
+                        path,
+                        &MidiSynthSpec::YmfMidi(YmfMidiConfig {
+                            bank_id: *opl_bank,
+                            num_chips: 4,
+                            custom_bank_bytes,
+                        }),
+                        rate,
+                    )
+                    .map(Decoder::Midi)
+                    .map_err(Into::into)
+                }
                 MidiBackendId::Hardware => MidiPlayback::open_with_spec(
                     path,
                     &MidiSynthSpec::Hardware {
@@ -499,10 +525,20 @@ struct WorkerState {
     pending: VecDeque<PcmChunk>,
     applied_mix_revision: Option<u64>,
     master_dsp: MasterDspChain,
+    varispeed_resampler: modtrak_audio_core::LinearResampler,
+    varispeed: f32,
+    vinyl_brake: bool,
+    crossfade_secs: f32,
+    crossfade_tail: Option<(Decoder, u64, u64)>,
+    varispeed_out_l: [f32; CHUNK_FRAMES * 2],
+    varispeed_out_r: [f32; CHUNK_FRAMES * 2],
+    recorder: Option<super::export::LiveRecorder>,
     scope_writer: TripleWriter<TrackerScopeBuf>,
     last_trigger_pos: Option<(i32, i32)>,
     last_cmd_seq: u64,
     audition_voices: Vec<(u8, i32)>,
+    queued_order: Option<usize>,
+    last_tracker_order: Option<i32>,
 }
 
 impl WorkerState {
@@ -544,6 +580,7 @@ impl WorkerState {
             engine,
             bank,
             opl_bank,
+            custom_opl_bank,
             midi_out_port,
         } = track
         {
@@ -604,6 +641,7 @@ impl WorkerState {
                 MidiBackendId::YmfMidi => MidiSynthSpec::YmfMidi(YmfMidiConfig {
                     bank_id: *opl_bank,
                     num_chips: 4,
+                    custom_bank_bytes: load_custom_opl_bank_bytes(custom_opl_bank.as_deref())?,
                 }),
                 MidiBackendId::Hardware => MidiSynthSpec::Hardware {
                     port_name: midi_out_port.clone(),
@@ -677,12 +715,19 @@ impl WorkerState {
         self.ended = false;
         self.just_rewound = false;
         self.last_trigger_pos = None;
+        self.queued_order = None;
+        self.last_tracker_order = None;
         let generation = self.generation;
         let result: Result<Option<f64>, PlaybackFailure> = match request.action {
             Replacement::Load(selected) => {
-                self.retire_decoder();
+                let outgoing_for_xfade = if self.crossfade_secs > 0.05 && !self.ended {
+                    self.decoder.take()
+                } else {
+                    self.retire_decoder();
+                    None
+                };
                 self.track = Some(selected.clone());
-                if let Some((pre_track, pre_decoder)) = self.preloaded.take() {
+                let res = if let Some((pre_track, pre_decoder)) = self.preloaded.take() {
                     if pre_track == selected {
                         self.decoder = Some(pre_decoder);
                         Ok(Some(0.0))
@@ -698,7 +743,18 @@ impl WorkerState {
                         self.decoder = Some(loaded);
                         Some(0.0)
                     })
+                };
+                if res.is_ok()
+                    && let Some(old_dec) = outgoing_for_xfade
+                {
+                    let total = ((self.crossfade_secs as f64) * f64::from(self.rate))
+                        .round()
+                        .max(1.0) as u64;
+                    self.crossfade_tail = Some((old_dec, 0, total));
+                } else {
+                    self.crossfade_tail = None;
                 }
+                res
             }
             Replacement::Seek {
                 track: selected,
@@ -988,6 +1044,74 @@ impl WorkerState {
                 Ok(Command::SetExtraBanks(banks)) => {
                     self.extra_banks = banks;
                 }
+                Ok(Command::StartRecording(path)) => {
+                    if let Some(prev) = self.recorder.take() {
+                        let _ = prev.finish();
+                    }
+                    match super::export::LiveRecorder::start(path, self.rate) {
+                        Ok(rec) => self.recorder = Some(rec),
+                        Err(err) => log::warn!("Live recording start failed: {err}"),
+                    }
+                }
+                Ok(Command::StopRecording) => {
+                    if let Some(rec) = self.recorder.take() {
+                        let _ = rec.finish();
+                    }
+                }
+                Ok(Command::QueueOrder(target)) => {
+                    self.queued_order = target;
+                }
+                Ok(Command::StepSingleRow { order, row }) => {
+                    if let Some(Decoder::Tracker(d)) = self.decoder.as_mut()
+                        && d.seek_order_row(order, row).is_ok()
+                    {
+                        self.shared.desired_run.store(false, Ordering::SeqCst);
+                        self.pending.clear();
+                        let max_frames = (self.rate as usize / 2).max(CHUNK_FRAMES);
+                        let mut rendered = 0usize;
+                        let mut step_l = [0.0_f32; CHUNK_FRAMES];
+                        let mut step_r = [0.0_f32; CHUNK_FRAMES];
+                        while rendered < max_frames {
+                            let n = d.render(&mut step_l, &mut step_r);
+                            if n == 0 {
+                                break;
+                            }
+                            self.master_dsp
+                                .process_block(&mut step_l[..n], &mut step_r[..n]);
+                            let mut off = 0usize;
+                            while off < n {
+                                let take = (n - off).min(PCM_BLOCK_FRAMES);
+                                let mut block = PcmBlock::empty(self.generation, self.next_frame);
+                                block.len = take as u16;
+                                for (dst, (&l, &r)) in block.samples[..take].iter_mut().zip(
+                                    step_l[off..off + take]
+                                        .iter()
+                                        .zip(&step_r[off..off + take]),
+                                ) {
+                                    *dst = [l, r];
+                                }
+                                self.next_frame = self.next_frame.saturating_add(take as u64);
+                                if self.pcm.try_push(PcmChunk::Block(block)).is_err() {
+                                    break;
+                                }
+                                off += take;
+                            }
+                            rendered += n;
+                            let pos = d.position();
+                            if pos.order != order as i32 || pos.row != row as i32 {
+                                let _ = self.notices.try_send(Notice::Position {
+                                    generation: self.generation,
+                                    song_frame: self.next_frame,
+                                    position: pos,
+                                    triggers: None,
+                                });
+                                break;
+                            }
+                        }
+                        self.prefilled = true;
+                        self.control.set_running(true);
+                    }
+                }
                 Err(TryRecvError::Empty) => break,
             }
         }
@@ -1099,6 +1223,9 @@ impl WorkerState {
         if let Some(mix) = live_mix {
             self.master_dsp.set_config(&mix.master_dsp);
             self.master_dsp.set_measured_lufs(mix.track_loudness_lufs);
+            self.varispeed = mix.master_dsp.varispeed.clamp(0.5, 2.0);
+            self.vinyl_brake = mix.master_dsp.vinyl_brake;
+            self.crossfade_secs = mix.master_dsp.crossfade_secs.clamp(0.0, 10.0);
             match active {
                 Decoder::Tracker(d) => d.apply_live_mix(&mix),
                 Decoder::Chip(d) => {
@@ -1107,6 +1234,7 @@ impl WorkerState {
                         *slot = mix.is_channel_muted(ch);
                     }
                     d.apply_channel_mutes(&mutes);
+                    d.apply_chip_dsp(&mix.chip_dsp);
                 }
                 Decoder::Midi(d) => d.apply_live_mix(&mix),
             }
@@ -1125,6 +1253,25 @@ impl WorkerState {
         };
         match active.render(left, right) {
             Ok(count) => {
+                if count > 0
+                    && let Some((mut old_dec, mut done, total)) = self.crossfade_tail.take()
+                {
+                    let mut tail_l = [0.0_f32; CHUNK_FRAMES];
+                    let mut tail_r = [0.0_f32; CHUNK_FRAMES];
+                    let tail_n = old_dec.render(&mut tail_l, &mut tail_r).unwrap_or(0);
+                    for i in 0..count {
+                        let t = (done as f32 / total.max(1) as f32).clamp(0.0, 1.0);
+                        let (g_out, g_in) = modtrak_audio_core::dsp::equal_power_gains(t);
+                        let ol = if i < tail_n { tail_l[i] } else { 0.0 };
+                        let or = if i < tail_n { tail_r[i] } else { 0.0 };
+                        left[i] = left[i] * g_in + ol * g_out;
+                        right[i] = right[i] * g_in + or * g_out;
+                        done = done.saturating_add(1);
+                    }
+                    if done < total && tail_n > 0 {
+                        self.crossfade_tail = Some((old_dec, done, total));
+                    }
+                }
                 if count > 0 {
                     self.master_dsp
                         .process_block(&mut left[..count], &mut right[..count]);
@@ -1132,6 +1279,15 @@ impl WorkerState {
                 if let Decoder::Tracker(d) = active {
                     if count > 0 {
                         let position = d.position();
+                        if let Some(target_order) = self.queued_order
+                            && let Some(prev_order) = self.last_tracker_order
+                            && position.order != prev_order
+                            && position.order >= 0
+                        {
+                            self.queued_order = None;
+                            let _ = d.seek_order_row(target_order, 0);
+                        }
+                        self.last_tracker_order = Some(position.order);
                         let ch_count = d.metadata().channels.min(MAX_TRACKER_CHANNELS);
                         if self.shared.scopes_wanted.load(Ordering::Relaxed) && ch_count > 0 {
                             let slot = self.scope_writer.input_mut();
@@ -1191,17 +1347,37 @@ impl WorkerState {
                     slot.chip_telemetry = Some(tele);
                     self.scope_writer.publish();
                 }
+                let mut out_l: &[f32] = &left[..count];
+                let mut out_r: &[f32] = &right[..count];
+                let mut out_count = count;
+                if count > 0 && (self.varispeed - 1.0).abs() > 1e-3 {
+                    self.varispeed_resampler
+                        .push_planar(&left[..count], &right[..count]);
+                    let produced = self.varispeed_resampler.resample(
+                        &mut self.varispeed_out_l,
+                        &mut self.varispeed_out_r,
+                        f64::from(self.varispeed),
+                    );
+                    out_l = &self.varispeed_out_l[..produced];
+                    out_r = &self.varispeed_out_r[..produced];
+                    out_count = produced;
+                }
+                if out_count > 0
+                    && let Some(ref recorder) = self.recorder
+                {
+                    recorder.push_planar(out_l, out_r);
+                }
                 let mut offset = 0usize;
                 let mut ring_full = false;
                 let mut block_frame = frame_at_chunk;
-                while offset < count {
-                    let take = (count - offset).min(PCM_BLOCK_FRAMES);
+                while offset < out_count {
+                    let take = (out_count - offset).min(PCM_BLOCK_FRAMES);
                     let mut block = PcmBlock::empty(self.generation, block_frame);
                     block.len = take as u16;
                     for (dst, (&l, &r)) in block.samples[..take].iter_mut().zip(
-                        left[offset..offset + take]
+                        out_l[offset..offset + take]
                             .iter()
-                            .zip(&right[offset..offset + take]),
+                            .zip(&out_r[offset..offset + take]),
                     ) {
                         *dst = [l, r];
                     }
@@ -1309,10 +1485,20 @@ pub fn run(
         pending: VecDeque::with_capacity(8),
         applied_mix_revision: None,
         master_dsp: MasterDspChain::new(rate),
+        varispeed_resampler: modtrak_audio_core::LinearResampler::with_capacity(CHUNK_FRAMES * 4),
+        varispeed: 1.0,
+        vinyl_brake: false,
+        crossfade_secs: 0.0,
+        crossfade_tail: None,
+        varispeed_out_l: [0.0; CHUNK_FRAMES * 2],
+        varispeed_out_r: [0.0; CHUNK_FRAMES * 2],
+        recorder: None,
         scope_writer,
         last_trigger_pos: None,
         last_cmd_seq: 0,
         audition_voices: Vec::new(),
+        queued_order: None,
+        last_tracker_order: None,
     };
     let mut left = [0.0; CHUNK_FRAMES];
     let mut right = [0.0; CHUNK_FRAMES];

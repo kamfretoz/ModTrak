@@ -6,14 +6,16 @@ pub mod dsp;
 pub mod effects;
 pub mod format_info;
 pub mod midi;
+pub mod midi_export;
 pub mod simd;
 pub mod sync;
 pub mod tracker;
 
 pub use dsp::{
-    AmigaFilterMode, DitherMode, EbuR128Meter, InterpolationMode, LedFilterMode, LinearResampler,
-    LoopEndPolicy, MasterDspChain, MasterDspConfig, MidiLoopPolicy, TimingMode, TpdfDither,
-    TrackerDspConfig, apply_stereo_separation,
+    AmigaFilterMode, Bs2bPreset, ChipClockOverride, ChipDspConfig, ColorProfile, DitherMode,
+    EbuR128Meter, InterpolationMode, LedFilterMode, LinearResampler, LoopEndPolicy,
+    MasterDspChain, MasterDspConfig, MidiLoopPolicy, TimingMode, TpdfDither, TrackerDspConfig,
+    apply_stereo_separation,
 };
 
 pub use simd::{
@@ -33,13 +35,13 @@ pub const MAX_AUDIO_RATE: u32 = 192_000;
 #[serde(rename_all = "kebab-case")]
 pub enum TrackerEngineChoice {
     #[default]
-    OpenMpt,
-    LibXmp,
     Auto,
     ProTracker2,
     FastTracker2,
     ScreamTracker3,
     ImpulseTracker2,
+    OpenMpt,
+    LibXmp,
 }
 
 impl TrackerEngineChoice {
@@ -222,6 +224,12 @@ pub enum ChipBackendId {
     Nsf,
     Spc,
     Gbs,
+    AyPsg,
+    PokeySap,
+    PcEngineHes,
+    Furnace,
+    AmigaCustom,
+    CommanderX16Zsm,
 }
 
 impl ChipBackendId {
@@ -236,6 +244,12 @@ impl ChipBackendId {
             Self::Nsf => "NES APU (NSF/NSFe)",
             Self::Spc => "SNES S-SMP/DSP (SPC)",
             Self::Gbs => "Game Boy DMG (GBS)",
+            Self::AyPsg => "AY-3-8910 (PSG/VTX/AY)",
+            Self::PokeySap => "Atari POKEY (SAP)",
+            Self::PcEngineHes => "PC Engine PSG (HES)",
+            Self::Furnace => "Furnace Tracker (.fur)",
+            Self::AmigaCustom => "Amiga Custom / UADE",
+            Self::CommanderX16Zsm => "Commander X16 (YM2151 + VERA)",
         }
     }
 }

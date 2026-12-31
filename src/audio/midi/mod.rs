@@ -1,5 +1,6 @@
 //! Worker-owned MIDI playback over pluggable `MidiSynth` backends (SoundFont & ymfmidi).
 
+pub mod containers;
 pub mod hardware;
 pub mod score;
 pub(crate) mod smf;
@@ -260,7 +261,8 @@ pub struct ParsedMidiScore {
 }
 
 fn parse_events(bytes: &[u8], rate: u32) -> Result<ParsedMidiScore, MidiError> {
-    let parsed = smf::parse_smf(bytes, || true)?;
+    let normalized = containers::normalize_to_smf(bytes);
+    let parsed = smf::parse_smf(&normalized, || true)?;
     let mut timed = Vec::<(f64, u8, u8, u8, u8)>::new();
     let mut loop_scanner = MidiLoopScanner::default();
     let score_seconds = smf::walk_timed_events_with_meta(
@@ -421,7 +423,7 @@ impl MidiPlayback {
                 }
             }
             MidiSynthSpec::YmfMidi(config) => {
-                SynthSlot::Dyn(registry::open_ymfmidi(*config, rate)?)
+                SynthSlot::Dyn(registry::open_ymfmidi(config.clone(), rate)?)
             }
             MidiSynthSpec::Hardware { port_name } => {
                 SynthSlot::Dyn(registry::open_hardware_midi(port_name.as_deref(), rate)?)

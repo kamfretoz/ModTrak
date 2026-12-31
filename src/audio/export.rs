@@ -140,8 +140,11 @@ pub struct WavExportConfig {
     pub tracker_engine: TrackerEngineChoice,
     pub midi_engine: MidiEngineChoice,
     pub opl_bank: u16,
+    pub custom_opl_bank: Option<PathBuf>,
     pub sample_rate: u32,
     pub subsong: usize,
+    pub all_subsongs: bool,
+    pub mute_mask: u64,
     pub bit_depth: WavBitDepth,
     pub max_duration: Option<f64>,
     pub stems: bool,
@@ -320,6 +323,7 @@ pub(crate) fn open_offline_midi(
     soundfont: Option<&Path>,
     midi_engine: MidiEngineChoice,
     opl_bank: u16,
+    custom_opl_bank: Option<&Path>,
     sample_rate: u32,
 ) -> anyhow::Result<MidiPlayback> {
     let resolved = registry::resolve_midi_engine(midi_engine, soundfont.is_some())?;
@@ -335,10 +339,20 @@ pub(crate) fn open_offline_midi(
                 bank_path: bank.to_path_buf(),
             }
         }
-        MidiBackendId::YmfMidi => MidiSynthSpec::YmfMidi(YmfMidiConfig {
-            bank_id: opl_bank,
-            num_chips: 4,
-        }),
+        MidiBackendId::YmfMidi => {
+            let custom_bank_bytes = match custom_opl_bank {
+                Some(path) => {
+                    let bytes = crate::audio::read::read_bounded_regular(path, 4 * 1024 * 1024)?;
+                    Some(std::sync::Arc::from(bytes))
+                }
+                None => None,
+            };
+            MidiSynthSpec::YmfMidi(YmfMidiConfig {
+                bank_id: opl_bank,
+                num_chips: 4,
+                custom_bank_bytes,
+            })
+        }
         MidiBackendId::Hardware => {
             return Err(anyhow::anyhow!(
                 "hardware MIDI out cannot be rendered offline; select SoundFont or ymfmidi"
@@ -521,6 +535,55 @@ pub fn export_wav(
         }));
     }
 
+    if config.all_subsongs {
+        if config.output == Path::new("-") {
+            anyhow::bail!("--all-subsongs cannot be used with stdout output (-o -)");
+        }
+        let subsong_count = if is_chip_extension(&config.input) {
+            let chip = ChipPlayback::open_file(&config.input, effective_rate, None, None)?;
+            chip.metadata().subsongs.len().max(1)
+        } else if is_midi_extension(&config.input) {
+            1
+        } else {
+            let song =
+                Tracker::load_with_engine(&config.input, effective_rate, config.tracker_engine)?;
+            song.metadata().subsongs.len().max(1)
+        };
+        let parent = config.output.parent().unwrap_or_else(|| Path::new("."));
+        let stem = config
+            .output
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("track");
+        let ext = config
+            .output
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or_else(|| config.resolved_format().extension());
+        let mut agg = WavExportSummary {
+            total_frames: 0,
+            sample_rate: effective_rate,
+            data_bytes: 0,
+        };
+        for sub in 0..subsong_count {
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                anyhow::bail!("Audio export cancelled");
+            }
+            let mut sub_cfg = config.clone();
+            sub_cfg.all_subsongs = false;
+            sub_cfg.subsong = sub;
+            sub_cfg.output = parent.join(format!("{stem}_sub{:02}.{ext}", sub + 1));
+            let summary = export_wav_inner(&sub_cfg, max_frames, None, cancel, &mut on_progress);
+            if summary.is_err() {
+                let _ = fs::remove_file(&sub_cfg.output);
+            }
+            let summary = summary?;
+            agg.total_frames += summary.total_frames;
+            agg.data_bytes += summary.data_bytes;
+        }
+        return Ok(agg);
+    }
+
     let result = export_wav_inner(config, max_frames, None, cancel, &mut on_progress);
     if result.is_err() {
         let _ = fs::remove_file(&config.output);
@@ -529,6 +592,14 @@ pub fn export_wav(
 }
 
 pub fn rip_module_samples(input: &Path, output_dir: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    rip_module_samples_with_sfz(input, output_dir, false)
+}
+
+pub fn rip_module_samples_with_sfz(
+    input: &Path,
+    output_dir: &Path,
+    write_sfz: bool,
+) -> anyhow::Result<Vec<PathBuf>> {
     let raw = crate::audio::read::read_bounded_regular(input, 64 * 1024 * 1024)?;
     #[cfg(feature = "backend-chip")]
     if modtrak_backend_chip::is_spc_bytes(&raw) {
@@ -565,6 +636,10 @@ pub fn rip_module_samples(input: &Path, output_dir: &Path) -> anyhow::Result<Vec
         let out_path = output_dir.join(format!("{stem}_smp{:02}.wav", smp.index + 1));
         modtrak_audio_core::assets::write_sample_wav(smp, &out_path)?;
         written.push(out_path);
+    }
+    if write_sfz {
+        let sfz_files = modtrak_audio_core::assets::write_sfz_instruments(&assets, stem, output_dir)?;
+        written.extend(sfz_files);
     }
     Ok(written)
 }
@@ -1018,6 +1093,11 @@ fn export_wav_inner(
             for v in 0..voice_count {
                 chip.set_voice_mute(v, v != ch);
             }
+        } else if config.mute_mask != 0 {
+            let voice_count = chip.metadata().voice_count.min(64);
+            for v in 0..voice_count {
+                chip.set_voice_mute(v, (config.mute_mask & (1_u64 << v)) != 0);
+            }
         }
         let default_cap = chip.duration_seconds().unwrap_or(180.0);
         let cap_frames = max_frames
@@ -1059,10 +1139,13 @@ fn export_wav_inner(
             config.soundfont.as_deref(),
             config.midi_engine,
             config.opl_bank,
+            config.custom_opl_bank.as_deref(),
             effective_rate,
         )?;
         if let Some(ch) = solo_channel.filter(|&c| c < 16) {
             playback.set_muted_mask(!(1_u16 << ch));
+        } else if config.mute_mask != 0 {
+            playback.set_muted_mask((config.mute_mask & 0xFFFF) as u16);
         }
         let estimated = estimated_frames(
             Some(playback.duration_seconds() + 2.0),
@@ -1112,6 +1195,12 @@ fn export_wav_inner(
         }
         if let Some(ch) = solo_channel.filter(|&c| c < 64) {
             mix.solo_mask = 1_u64 << ch;
+        } else if config.mute_mask != 0 {
+            for (ch, slot) in mix.channels.iter_mut().enumerate().take(64) {
+                if (config.mute_mask & (1_u64 << ch)) != 0 {
+                    slot.muted = true;
+                }
+            }
         }
         song.apply_live_mix(&mix);
         if let Some((start_ord, _)) = config.order_range {
@@ -1204,6 +1293,205 @@ fn export_wav_inner(
     })
 }
 
+/// Formats a frame offset into standard CDDA CUE `MM:SS:FF` (75 frames/sec).
+pub fn format_cue_timestamp(frames: u64, sample_rate: u32) -> String {
+    let sr = u64::from(sample_rate.max(1));
+    let total_cdda_frames = (frames.saturating_mul(75)) / sr;
+    let ff = total_cdda_frames % 75;
+    let total_secs = total_cdda_frames / 75;
+    let ss = total_secs % 60;
+    let mm = total_secs / 60;
+    format!("{mm:02}:{ss:02}:{ff:02}")
+}
+
+/// Render an ordered list of `(path, title)` tracks into one gapless mixtape file plus a `.cue` sheet.
+pub fn export_playlist_mixtape(
+    playlist_name: &str,
+    tracks: &[(PathBuf, String)],
+    template: &WavExportConfig,
+    cue_path: &Path,
+) -> anyhow::Result<WavExportSummary> {
+    if tracks.is_empty() {
+        anyhow::bail!("playlist '{playlist_name}' has no playable tracks");
+    }
+    let effective_rate = template
+        .resolved_format()
+        .effective_sample_rate(template.sample_rate);
+    let mut sink = create_sink(template, effective_rate)?;
+    let mut left = [0.0_f32; CHUNK_FRAMES];
+    let mut right = [0.0_f32; CHUNK_FRAMES];
+    let mut total_frames = 0_u64;
+    let mut cue_entries: Vec<(String, u64)> = Vec::with_capacity(tracks.len());
+
+    for (path, title) in tracks {
+        cue_entries.push((title.clone(), total_frames));
+        if is_chip_extension(path) {
+            let mut chip = ChipPlayback::open_file(path, effective_rate, None, None)?;
+            loop {
+                let count = chip.render(&mut left, &mut right);
+                if count == 0 {
+                    break;
+                }
+                sink.write_chunk(&left[..count], &right[..count])?;
+                total_frames += count as u64;
+            }
+        } else if is_midi_extension(path) {
+            let mut playback = open_offline_midi(
+                path,
+                template.soundfont.as_deref(),
+                template.midi_engine,
+                template.opl_bank,
+                template.custom_opl_bank.as_deref(),
+                effective_rate,
+            )?;
+            while !playback.is_ended() {
+                let count = playback.render(&mut left, &mut right)?;
+                if count == 0 {
+                    break;
+                }
+                sink.write_chunk(&left[..count], &right[..count])?;
+                total_frames += count as u64;
+            }
+        } else {
+            let mut song = Tracker::load_with_engine(path, effective_rate, template.tracker_engine)?;
+            let _ = song.set_repeat_count(0);
+            if let Some(ref dsp) = template.dsp {
+                let mix = modtrak_audio_core::tracker::LiveMixState {
+                    dsp: dsp.clone(),
+                    ..Default::default()
+                };
+                song.apply_live_mix(&mix);
+            }
+            loop {
+                let count = song.render(&mut left, &mut right);
+                if count == 0 {
+                    break;
+                }
+                sink.write_chunk(&left[..count], &right[..count])?;
+                total_frames += count as u64;
+            }
+        }
+    }
+
+    let data_bytes = sink.finish()?;
+    let audio_filename = template
+        .output
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("mixtape.wav");
+    let file_type = match template.resolved_format() {
+        ExportFormat::Wav16 | ExportFormat::Wav32f => "WAVE",
+        _ => "BINARY",
+    };
+    let mut cue = String::new();
+    let esc = |s: &str| s.replace('"', "'");
+    let _ = std::fmt::Write::write_fmt(
+        &mut cue,
+        format_args!(
+            "TITLE \"{}\"\nFILE \"{}\" {file_type}\n",
+            esc(playlist_name),
+            esc(audio_filename)
+        ),
+    );
+    for (idx, (title, start_frame)) in cue_entries.iter().enumerate() {
+        let ts = format_cue_timestamp(*start_frame, effective_rate);
+        let _ = std::fmt::Write::write_fmt(
+            &mut cue,
+            format_args!(
+                "  TRACK {:02} AUDIO\n    TITLE \"{}\"\n    INDEX 01 {ts}\n",
+                idx + 1,
+                esc(title)
+            ),
+        );
+    }
+    fs::write(cue_path, cue)?;
+    Ok(WavExportSummary {
+        total_frames,
+        sample_rate: effective_rate,
+        data_bytes,
+    })
+}
+
+/// Lock-free post-DSP live WAV recorder backed by a dedicated writer thread.
+pub struct LiveRecorder {
+    tx: std::sync::mpsc::SyncSender<Vec<[f32; 2]>>,
+    handle: Option<std::thread::JoinHandle<io::Result<u64>>>,
+    path: PathBuf,
+}
+
+impl LiveRecorder {
+    pub fn start(path: PathBuf, sample_rate: u32) -> io::Result<Self> {
+        let file = File::create(&path)?;
+        let mut writer = BufWriter::new(file);
+        write_wav_header(&mut writer, sample_rate, WavBitDepth::Pcm16, 0)?;
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<[f32; 2]>>(128);
+        let handle = std::thread::Builder::new()
+            .name("modtrak-rec".to_owned())
+            .spawn(move || -> io::Result<u64> {
+                let mut dither = modtrak_audio_core::TpdfDither::default();
+                let mut data_bytes = 0_u64;
+                let mut raw = Vec::with_capacity(CHUNK_FRAMES * 4);
+                while let Ok(frames) = rx.recv() {
+                    raw.clear();
+                    for [l, r] in frames {
+                        let li = dither.quantize_i16(l, modtrak_audio_core::DitherMode::Auto);
+                        let ri = dither.quantize_i16(r, modtrak_audio_core::DitherMode::Auto);
+                        raw.extend_from_slice(&li.to_le_bytes());
+                        raw.extend_from_slice(&ri.to_le_bytes());
+                    }
+                    if data_bytes.saturating_add(raw.len() as u64) > u64::from(u32::MAX - 36) {
+                        break;
+                    }
+                    writer.write_all(&raw)?;
+                    data_bytes += raw.len() as u64;
+                }
+                writer.flush()?;
+                let mut inner = writer.into_inner()?;
+                let data_u32 = u32::try_from(data_bytes).unwrap_or(u32::MAX - 36);
+                let riff_u32 = 36_u32.saturating_add(data_u32);
+                inner.seek(SeekFrom::Start(4))?;
+                inner.write_all(&riff_u32.to_le_bytes())?;
+                inner.seek(SeekFrom::Start(40))?;
+                inner.write_all(&data_u32.to_le_bytes())?;
+                inner.flush()?;
+                Ok(data_bytes)
+            })?;
+        Ok(Self {
+            tx,
+            handle: Some(handle),
+            path,
+        })
+    }
+
+    pub fn push_planar(&self, left: &[f32], right: &[f32]) {
+        let n = left.len().min(right.len());
+        if n == 0 {
+            return;
+        }
+        let mut buf = Vec::with_capacity(n);
+        for (&l, &r) in left[..n].iter().zip(&right[..n]) {
+            buf.push([l, r]);
+        }
+        let _ = self.tx.try_send(buf);
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn finish(mut self) -> io::Result<u64> {
+        drop(self.tx);
+        if let Some(handle) = self.handle.take() {
+            match handle.join() {
+                Ok(res) => res,
+                Err(_) => Err(io::Error::other("recorder thread panicked")),
+            }
+        } else {
+            Ok(0)
+        }
+    }
+}
+
 /// Measure integrated LUFS and sample peak (dBFS) for a tracker module (bounded at 90s).
 pub fn measure_file_loudness(
     input: &Path,
@@ -1230,4 +1518,33 @@ pub fn measure_file_loudness(
         total += count as u64;
     }
     Ok(meter.finish())
+}
+
+#[cfg(test)]
+mod mixtape_tests {
+    use super::*;
+
+    #[test]
+    fn cue_timestamp_formats_mm_ss_ff() {
+        assert_eq!(format_cue_timestamp(0, 48_000), "00:00:00");
+        assert_eq!(format_cue_timestamp(48_000 * 65, 48_000), "01:05:00");
+        assert_eq!(format_cue_timestamp(48_000 / 2, 48_000), "00:00:37");
+    }
+
+    #[test]
+    fn live_recorder_writes_valid_wav_header() {
+        let path = std::env::temp_dir().join(format!("modtrak_rec_test_{}.wav", std::process::id()));
+        let rec = LiveRecorder::start(path.clone(), 48_000);
+        assert!(rec.is_ok());
+        if let Ok(rec) = rec {
+            rec.push_planar(&[0.25, -0.25, 0.5, -0.5], &[0.1, -0.1, 0.2, -0.2]);
+            let bytes = rec.finish().unwrap_or(0);
+            assert_eq!(bytes, 16);
+            let data = std::fs::read(&path).unwrap_or_default();
+            assert_eq!(&data[0..4], b"RIFF");
+            assert_eq!(&data[8..12], b"WAVE");
+            assert_eq!(data.len(), 44 + 16);
+        }
+        let _ = std::fs::remove_file(&path);
+    }
 }

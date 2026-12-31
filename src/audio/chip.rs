@@ -266,6 +266,17 @@ impl ChipPlayback {
         }
     }
 
+    pub fn apply_chip_dsp(&mut self, config: &modtrak_audio_core::ChipDspConfig) {
+        #[cfg(feature = "backend-chip")]
+        {
+            self.inner.apply_chip_dsp(config);
+        }
+        #[cfg(not(feature = "backend-chip"))]
+        {
+            let _ = config;
+        }
+    }
+
     pub fn telemetry(&self) -> ChipTelemetry {
         #[cfg(feature = "backend-chip")]
         {

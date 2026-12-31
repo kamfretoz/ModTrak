@@ -7,11 +7,11 @@ use modtrak_audio_core::{
 };
 
 pub const AVAILABLE_TRACKER_ENGINES: &[TrackerEngineChoice] = &[
-    #[cfg(feature = "backend-openmpt")]
-    TrackerEngineChoice::OpenMpt,
-    #[cfg(feature = "backend-xmp")]
-    TrackerEngineChoice::LibXmp,
-    #[cfg(feature = "backend-replayers")]
+    #[cfg(any(
+        feature = "backend-replayers",
+        feature = "backend-openmpt",
+        feature = "backend-xmp"
+    ))]
     TrackerEngineChoice::Auto,
     #[cfg(feature = "backend-replayers")]
     TrackerEngineChoice::ProTracker2,
@@ -21,6 +21,10 @@ pub const AVAILABLE_TRACKER_ENGINES: &[TrackerEngineChoice] = &[
     TrackerEngineChoice::ScreamTracker3,
     #[cfg(feature = "backend-replayers")]
     TrackerEngineChoice::ImpulseTracker2,
+    #[cfg(feature = "backend-openmpt")]
+    TrackerEngineChoice::OpenMpt,
+    #[cfg(feature = "backend-xmp")]
+    TrackerEngineChoice::LibXmp,
 ];
 
 pub const AVAILABLE_MIDI_ENGINES: &[MidiEngineChoice] = &[

@@ -564,6 +564,24 @@ impl Controller {
             self.shared.notify_command();
         }
     }
+
+    pub fn queue_order(&self, order: Option<usize>) {
+        if self.commands.try_send(Command::QueueOrder(order)).is_ok() {
+            self.shared.notify_command();
+        }
+    }
+
+    pub fn step_single_row(&mut self, order: usize, row: usize) {
+        self.desired_play = false;
+        self.snapshot.state = State::Paused;
+        if self
+            .commands
+            .try_send(Command::StepSingleRow { order, row })
+            .is_ok()
+        {
+            self.shared.notify_command();
+        }
+    }
     pub fn send_live_midi(
         &self,
         msg: modtrak_audio_core::midi::MidiMessageData,
@@ -583,6 +601,22 @@ impl Controller {
     }
     pub fn panic_midi(&self) -> bool {
         let ok = self.commands.try_send(Command::MidiPanic).is_ok();
+        if ok {
+            self.shared.notify_command();
+        }
+        ok
+    }
+
+    pub fn start_recording(&self, path: PathBuf) -> bool {
+        let ok = self.commands.try_send(Command::StartRecording(path)).is_ok();
+        if ok {
+            self.shared.notify_command();
+        }
+        ok
+    }
+
+    pub fn stop_recording(&self) -> bool {
+        let ok = self.commands.try_send(Command::StopRecording).is_ok();
         if ok {
             self.shared.notify_command();
         }

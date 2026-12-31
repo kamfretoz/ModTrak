@@ -1,7 +1,7 @@
 use std::{
     fs::File,
     io::{BufWriter, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,4 +123,126 @@ pub fn write_sample_wav(sample: &SampleAsset, path: &Path) -> std::io::Result<()
         w.write_all(&0_u32.to_le_bytes())?; // play_count (0 = infinite)
     }
     w.flush()
+}
+
+/// Write DAW-ready `.sfz` instrument mappings alongside ripped `<stem>_smpNN.wav` files.
+pub fn write_sfz_instruments(
+    assets: &ModuleAssets,
+    stem: &str,
+    output_dir: &Path,
+) -> std::io::Result<Vec<PathBuf>> {
+    use std::fmt::Write as _;
+    let mut written = Vec::new();
+    let sample_filename = |idx_0based: usize| format!("{stem}_smp{:02}.wav", idx_0based + 1);
+
+    let write_sample_region = |buf: &mut String, smp: &SampleAsset, lokey: u8, hikey: u8, transpose: i8| {
+        let _ = writeln!(buf, "<region>");
+        let _ = writeln!(buf, "sample={}", sample_filename(smp.index));
+        let _ = writeln!(buf, "lokey={lokey} hikey={hikey}");
+        let root = (60_i32 - i32::from(smp.relative_note) - i32::from(transpose)).clamp(0, 127);
+        let _ = writeln!(buf, "pitch_keycenter={root}");
+        if smp.finetune != 0 {
+            let cents = (f32::from(smp.finetune) / 128.0 * 100.0).round() as i32;
+            let _ = writeln!(buf, "tune={cents}");
+        }
+        if smp.loop_mode != LoopMode::None && smp.loop_end > smp.loop_start {
+            let _ = writeln!(buf, "loop_mode=loop_continuous");
+            let _ = writeln!(buf, "loop_start={}", smp.loop_start);
+            let _ = writeln!(buf, "loop_end={}", smp.loop_end.saturating_sub(1));
+        }
+        let _ = writeln!(buf);
+    };
+
+    if !assets.instruments.is_empty() {
+        for inst in &assets.instruments {
+            if inst.keymap.is_empty() {
+                continue;
+            }
+            let mut buf = String::new();
+            let _ = writeln!(buf, "// ModTrak SFZ export: {}", inst.name.trim());
+            let _ = writeln!(buf, "<group>\n");
+            // Merge contiguous key ranges sharing the same (sample_1based, transpose).
+            let mut region_count = 0usize;
+            let mut note = 0usize;
+            while note < inst.keymap.len().min(120) {
+                let (smp_1, trans) = inst.keymap[note];
+                let mut end = note;
+                while end + 1 < inst.keymap.len().min(120) && inst.keymap[end + 1] == (smp_1, trans) {
+                    end += 1;
+                }
+                if smp_1 > 0
+                    && let Some(smp) = assets.samples.get(usize::from(smp_1 - 1))
+                    && !smp.pcm_mono.is_empty()
+                {
+                    write_sample_region(&mut buf, smp, note as u8, end as u8, trans);
+                    region_count += 1;
+                }
+                note = end + 1;
+            }
+            if region_count > 0 {
+                let path = output_dir.join(format!("{stem}_inst{:02}.sfz", inst.index + 1));
+                std::fs::write(&path, buf)?;
+                written.push(path);
+            }
+        }
+    }
+
+    if written.is_empty() {
+        for smp in &assets.samples {
+            if smp.pcm_mono.is_empty() {
+                continue;
+            }
+            let mut buf = String::new();
+            let _ = writeln!(buf, "// ModTrak SFZ export: {}", smp.name.trim());
+            let _ = writeln!(buf, "<group>\n");
+            write_sample_region(&mut buf, smp, 0, 127, 0);
+            let path = output_dir.join(format!("{stem}_smp{:02}.sfz", smp.index + 1));
+            std::fs::write(&path, buf)?;
+            written.push(path);
+        }
+    }
+
+    Ok(written)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_sfz_instruments_emits_regions_and_loop_opcodes() {
+        let dir = std::env::temp_dir().join(format!("modtrak_sfz_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let assets = ModuleAssets {
+            title: "Test".to_owned(),
+            samples: vec![SampleAsset {
+                index: 0,
+                name: "Lead".to_owned(),
+                pcm_mono: vec![0.0, 0.5, -0.5, 0.0],
+                orig_bits: 16,
+                c5_speed: 8363,
+                finetune: 0,
+                relative_note: 0,
+                default_vol: 64,
+                default_pan: None,
+                loop_mode: LoopMode::Forward,
+                loop_start: 1,
+                loop_end: 4,
+                sustain_mode: LoopMode::None,
+                sustain_start: 0,
+                sustain_end: 0,
+            }],
+            instruments: Vec::new(),
+            song_message: String::new(),
+            sample_name_message: String::new(),
+        };
+        let files = write_sfz_instruments(&assets, "demo", &dir).unwrap_or_default();
+        assert_eq!(files.len(), 1);
+        let text = std::fs::read_to_string(&files[0]).unwrap_or_default();
+        assert!(text.contains("sample=demo_smp01.wav"));
+        assert!(text.contains("loop_mode=loop_continuous"));
+        assert!(text.contains("loop_start=1"));
+        assert!(text.contains("loop_end=3"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

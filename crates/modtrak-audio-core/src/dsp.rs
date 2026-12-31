@@ -433,6 +433,147 @@ fn default_target_lufs() -> f32 {
     -14.0
 }
 
+fn default_varispeed() -> f32 {
+    1.0
+}
+
+fn default_true_bool() -> bool {
+    true
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Bs2bPreset {
+    #[default]
+    Off,
+    Default,
+    Cmoy,
+    JanMeier,
+}
+
+impl Bs2bPreset {
+    pub const ALL: [Self; 4] = [Self::Off, Self::Default, Self::Cmoy, Self::JanMeier];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Default => "Default (700 Hz / 4.5 dB)",
+            Self::Cmoy => "CMoy (700 Hz / 6.0 dB)",
+            Self::JanMeier => "Jan Meier (650 Hz / 9.5 dB)",
+        }
+    }
+
+    pub const fn step(self, forward: bool) -> Self {
+        match (self, forward) {
+            (Self::Off, true) | (Self::Cmoy, false) => Self::Default,
+            (Self::Default, true) | (Self::JanMeier, false) => Self::Cmoy,
+            (Self::Cmoy, true) | (Self::Off, false) => Self::JanMeier,
+            (Self::JanMeier, true) | (Self::Default, false) => Self::Off,
+        }
+    }
+
+    /// Returns `(fcut_hz, feed_db)` for Bauer crossfeed, or `None` when disabled.
+    pub const fn params(self) -> Option<(f64, f64)> {
+        match self {
+            Self::Off => None,
+            Self::Default => Some((700.0, 4.5)),
+            Self::Cmoy => Some((700.0, 6.0)),
+            Self::JanMeier => Some((650.0, 9.5)),
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ColorProfile {
+    #[default]
+    Off,
+    Cassette,
+    SoundBlaster8,
+    CrtTv,
+    GameBoySpeaker,
+}
+
+impl ColorProfile {
+    pub const ALL: [Self; 5] = [
+        Self::Off,
+        Self::Cassette,
+        Self::SoundBlaster8,
+        Self::CrtTv,
+        Self::GameBoySpeaker,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Cassette => "Cassette / VHS",
+            Self::SoundBlaster8 => "Sound Blaster 8-bit",
+            Self::CrtTv => "CRT TV Speaker",
+            Self::GameBoySpeaker => "Game Boy Speaker",
+        }
+    }
+
+    pub const fn step(self, forward: bool) -> Self {
+        match (self, forward) {
+            (Self::Off, true) | (Self::SoundBlaster8, false) => Self::Cassette,
+            (Self::Cassette, true) | (Self::CrtTv, false) => Self::SoundBlaster8,
+            (Self::SoundBlaster8, true) | (Self::GameBoySpeaker, false) => Self::CrtTv,
+            (Self::CrtTv, true) | (Self::Off, false) => Self::GameBoySpeaker,
+            (Self::GameBoySpeaker, true) | (Self::Cassette, false) => Self::Off,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ChipClockOverride {
+    #[default]
+    Auto,
+    Pal,
+    Ntsc,
+}
+
+impl ChipClockOverride {
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Pal, Self::Ntsc];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Pal => "PAL (50 Hz)",
+            Self::Ntsc => "NTSC (60 Hz)",
+        }
+    }
+
+    pub const fn step(self, forward: bool) -> Self {
+        match (self, forward) {
+            (Self::Auto, true) | (Self::Ntsc, false) => Self::Pal,
+            (Self::Pal, true) | (Self::Auto, false) => Self::Ntsc,
+            (Self::Ntsc, true) | (Self::Pal, false) => Self::Auto,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ChipDspConfig {
+    pub sid_clock: ChipClockOverride,
+    #[serde(default = "default_true_bool")]
+    pub sid_filter: bool,
+    pub snes_echo_mute: bool,
+    pub nes_clock: ChipClockOverride,
+}
+
+impl Default for ChipDspConfig {
+    fn default() -> Self {
+        Self {
+            sid_clock: ChipClockOverride::Auto,
+            sid_filter: true,
+            snes_echo_mute: false,
+            nes_clock: ChipClockOverride::Auto,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MasterDspConfig {
     #[serde(default)]
@@ -453,6 +594,17 @@ pub struct MasterDspConfig {
     pub chorus_mix: f32,
     #[serde(default)]
     pub stereo_swap: bool,
+    #[serde(default)]
+    pub bs2b: Bs2bPreset,
+    #[serde(default)]
+    pub color_profile: ColorProfile,
+    #[serde(default = "default_varispeed")]
+    pub varispeed: f32,
+    #[serde(default)]
+    pub vinyl_brake: bool,
+    /// Optional equal-power crossfade duration in seconds (`0.0` = pure gapless).
+    #[serde(default)]
+    pub crossfade_secs: f32,
 }
 
 impl Default for MasterDspConfig {
@@ -467,6 +619,11 @@ impl Default for MasterDspConfig {
             reverb_mix: 0.0,
             chorus_mix: 0.0,
             stereo_swap: false,
+            bs2b: Bs2bPreset::Off,
+            color_profile: ColorProfile::Off,
+            varispeed: 1.0,
+            vinyl_brake: false,
+            crossfade_secs: 0.0,
         }
     }
 }
@@ -486,6 +643,11 @@ impl MasterDspConfig {
             reverb_mix: clamp_fin(self.reverb_mix, 0.0, 1.0, 0.0),
             chorus_mix: clamp_fin(self.chorus_mix, 0.0, 1.0, 0.0),
             stereo_swap: self.stereo_swap,
+            bs2b: self.bs2b,
+            color_profile: self.color_profile,
+            varispeed: clamp_fin(self.varispeed, 0.5, 2.0, 1.0),
+            vinyl_brake: self.vinyl_brake,
+            crossfade_secs: clamp_fin(self.crossfade_secs, 0.0, 10.0, 0.0),
         }
     }
 
@@ -512,6 +674,9 @@ impl MasterDspConfig {
             if !val.is_finite() || !(0.0..=1.0).contains(&val) {
                 return Err(format!("{name} {val} out of range 0..=1"));
             }
+        }
+        if !self.varispeed.is_finite() || !(0.5..=2.0).contains(&self.varispeed) {
+            return Err(format!("varispeed {} out of range 0.5..=2.0", self.varispeed));
         }
         Ok(())
     }
@@ -800,7 +965,192 @@ impl StereoChorus {
     }
 }
 
-/// Zero-allocation realtime master DSP chain (3-band EQ, stereo Freeverb, chorus, LUFS norm + soft limiter).
+/// Bauer stereophonic-to-binaural (BS2B) headphone crossfeed filter.
+#[derive(Debug, Clone, Copy, Default)]
+struct Bs2bCrossfeed {
+    a0_lo: f32,
+    b1_lo: f32,
+    a0_hi: f32,
+    a1_hi: f32,
+    b1_hi: f32,
+    lo_l: f32,
+    lo_r: f32,
+    hi_l: f32,
+    hi_r: f32,
+    prev_l: f32,
+    prev_r: f32,
+    active: bool,
+}
+
+impl Bs2bCrossfeed {
+    fn configure(&mut self, sample_rate: f64, preset: Bs2bPreset) {
+        let Some((fcut, feed_db)) = preset.params() else {
+            self.active = false;
+            return;
+        };
+        let sr = sample_rate.max(8_000.0);
+        let g_lo = 10.0_f64.powf(-(feed_db + 0.5) / 20.0);
+        let g_hi = 1.0 - g_lo * 0.5;
+        let x_lo = (-std::f64::consts::TAU * fcut / sr).exp();
+        let x_hi = (-std::f64::consts::TAU * (fcut * 2.1) / sr).exp();
+        self.b1_lo = x_lo as f32;
+        self.a0_lo = (g_lo * (1.0 - x_lo)) as f32;
+        self.b1_hi = x_hi as f32;
+        self.a0_hi = g_hi as f32;
+        self.a1_hi = -(g_hi * x_hi * 0.65) as f32;
+        self.active = true;
+    }
+
+    #[inline]
+    fn process_sample(&mut self, l: f32, r: f32) -> (f32, f32) {
+        if !self.active {
+            return (l, r);
+        }
+        let hi_l = self.a0_hi * l + self.a1_hi * self.prev_l + self.b1_hi * self.hi_l;
+        let hi_r = self.a0_hi * r + self.a1_hi * self.prev_r + self.b1_hi * self.hi_r;
+        self.prev_l = l;
+        self.prev_r = r;
+        self.hi_l = if hi_l.abs() < 1e-18 { 0.0 } else { hi_l };
+        self.hi_r = if hi_r.abs() < 1e-18 { 0.0 } else { hi_r };
+
+        let lo_l = self.a0_lo * l + self.b1_lo * self.lo_l;
+        let lo_r = self.a0_lo * r + self.b1_lo * self.lo_r;
+        self.lo_l = if lo_l.abs() < 1e-18 { 0.0 } else { lo_l };
+        self.lo_r = if lo_r.abs() < 1e-18 { 0.0 } else { lo_r };
+
+        (self.hi_l + self.lo_r, self.hi_r + self.lo_l)
+    }
+}
+
+/// Zero-allocation retro output color processor (Cassette, Sound Blaster 8-bit, CRT TV, Game Boy).
+#[derive(Debug, Clone)]
+struct RetroColorProcessor {
+    sample_rate: f64,
+    profile: ColorProfile,
+    tape_l: Vec<f32>,
+    tape_r: Vec<f32>,
+    tape_idx: usize,
+    wow_phase: f64,
+    flutter_phase: f64,
+    lp_l: f32,
+    lp_r: f32,
+    lp_alpha: f32,
+    zoh_counter: u32,
+    zoh_step: u32,
+    zoh_l: f32,
+    zoh_r: f32,
+    hiss_rng: u32,
+    spk_hp: BiquadCoeffs,
+    spk_lp: BiquadCoeffs,
+    spk_state_hp: BiquadState,
+    spk_state_lp: BiquadState,
+}
+
+impl RetroColorProcessor {
+    fn new(sample_rate: u32) -> Self {
+        let sr = f64::from(sample_rate.max(8_000));
+        let tape_len = (sr * 0.012).ceil().max(128.0) as usize;
+        let lp_alpha = (1.0 - (-std::f64::consts::TAU * 10_500.0 / sr).exp()) as f32;
+        let zoh_step = (sr / 11_025.0).round().max(1.0) as u32;
+        Self {
+            sample_rate: sr,
+            profile: ColorProfile::Off,
+            tape_l: vec![0.0; tape_len],
+            tape_r: vec![0.0; tape_len],
+            tape_idx: 0,
+            wow_phase: 0.0,
+            flutter_phase: 0.0,
+            lp_l: 0.0,
+            lp_r: 0.0,
+            lp_alpha,
+            zoh_counter: 0,
+            zoh_step,
+            zoh_l: 0.0,
+            zoh_r: 0.0,
+            hiss_rng: 0x1357_9BDF,
+            spk_hp: BiquadCoeffs::BYPASS,
+            spk_lp: BiquadCoeffs::BYPASS,
+            spk_state_hp: BiquadState::default(),
+            spk_state_lp: BiquadState::default(),
+        }
+    }
+
+    fn set_profile(&mut self, profile: ColorProfile) {
+        if self.profile == profile {
+            return;
+        }
+        self.profile = profile;
+        self.spk_state_hp = BiquadState::default();
+        self.spk_state_lp = BiquadState::default();
+        match profile {
+            ColorProfile::CrtTv => {
+                self.spk_hp = BiquadCoeffs::low_shelf(self.sample_rate, 140.0, -9.0);
+                self.spk_lp = BiquadCoeffs::high_shelf(self.sample_rate, 6_500.0, -8.0);
+            }
+            ColorProfile::GameBoySpeaker => {
+                self.spk_hp = BiquadCoeffs::low_shelf(self.sample_rate, 480.0, -14.0);
+                self.spk_lp = BiquadCoeffs::high_shelf(self.sample_rate, 4_200.0, -10.0);
+            }
+            _ => {
+                self.spk_hp = BiquadCoeffs::BYPASS;
+                self.spk_lp = BiquadCoeffs::BYPASS;
+            }
+        }
+    }
+
+    #[inline]
+    fn next_hiss(&mut self) -> f32 {
+        let mut x = self.hiss_rng;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.hiss_rng = x;
+        ((x as f32) * (1.0 / 4_294_967_296.0) - 0.5) * 0.0028
+    }
+
+    #[inline]
+    fn process_sample(&mut self, in_l: f32, in_r: f32) -> (f32, f32) {
+        match self.profile {
+            ColorProfile::Off => (in_l, in_r),
+            ColorProfile::Cassette => {
+                self.tape_l[self.tape_idx] = in_l;
+                self.tape_r[self.tape_idx] = in_r;
+                let base = (self.tape_l.len() as f32) * 0.5;
+                let mod_s = (self.wow_phase.sin() as f32) * (self.sample_rate as f32 * 0.0012)
+                    + (self.flutter_phase.sin() as f32) * (self.sample_rate as f32 * 0.00025);
+                let delay = (base + mod_s).clamp(1.0, (self.tape_l.len() - 2) as f32);
+                let wl = StereoChorus::read_interp(&self.tape_l, self.tape_idx, delay);
+                let wr = StereoChorus::read_interp(&self.tape_r, self.tape_idx, delay);
+                self.tape_idx = (self.tape_idx + 1) % self.tape_l.len();
+                self.wow_phase = (self.wow_phase + std::f64::consts::TAU * 0.65 / self.sample_rate)
+                    % std::f64::consts::TAU;
+                self.flutter_phase =
+                    (self.flutter_phase + std::f64::consts::TAU * 6.8 / self.sample_rate)
+                        % std::f64::consts::TAU;
+                let sat_l = (wl * 1.25).tanh() * 0.88;
+                let sat_r = (wr * 1.25).tanh() * 0.88;
+                self.lp_l += (sat_l - self.lp_l) * self.lp_alpha;
+                self.lp_r += (sat_r - self.lp_r) * self.lp_alpha;
+                let hiss = self.next_hiss();
+                (self.lp_l + hiss, self.lp_r + hiss)
+            }
+            ColorProfile::SoundBlaster8 => {
+                if self.zoh_counter == 0 {
+                    self.zoh_l = (in_l.clamp(-1.0, 1.0) * 127.0).round() / 127.0;
+                    self.zoh_r = (in_r.clamp(-1.0, 1.0) * 127.0).round() / 127.0;
+                }
+                self.zoh_counter = (self.zoh_counter + 1) % self.zoh_step;
+                (self.zoh_l, self.zoh_r)
+            }
+            ColorProfile::CrtTv | ColorProfile::GameBoySpeaker => {
+                let (l1, r1) = self.spk_state_hp.process(&self.spk_hp, in_l, in_r);
+                self.spk_state_lp.process(&self.spk_lp, l1, r1)
+            }
+        }
+    }
+}
+
+/// Zero-allocation realtime master DSP chain (3-band EQ, stereo Freeverb, chorus, BS2B, retro color, LUFS norm + soft limiter).
 #[derive(Debug, Clone)]
 pub struct MasterDspChain {
     sample_rate: f64,
@@ -811,6 +1161,8 @@ pub struct MasterDspChain {
     eq_state: [BiquadState; 3],
     reverb: StereoReverb,
     chorus: StereoChorus,
+    bs2b: Bs2bCrossfeed,
+    color: RetroColorProcessor,
     loudness_gain: f32,
     measured_lufs: Option<f32>,
 }
@@ -826,6 +1178,8 @@ impl MasterDspChain {
             eq_state: [BiquadState::default(); 3],
             reverb: StereoReverb::new(sample_rate),
             chorus: StereoChorus::new(sample_rate),
+            bs2b: Bs2bCrossfeed::default(),
+            color: RetroColorProcessor::new(sample_rate),
             loudness_gain: 1.0,
             measured_lufs: None,
         }
@@ -856,6 +1210,8 @@ impl MasterDspChain {
             self.eq_mid = BiquadCoeffs::BYPASS;
             self.eq_high = BiquadCoeffs::BYPASS;
         }
+        self.bs2b.configure(self.sample_rate, self.config.bs2b);
+        self.color.set_profile(self.config.color_profile);
         self.recompute_loudness_gain();
     }
 
@@ -893,10 +1249,14 @@ impl MasterDspChain {
         let reverb_mix = self.config.reverb_mix;
         let norm_active = self.config.loudness_norm;
         let swap = self.config.stereo_swap;
+        let bs2b_active = self.bs2b.active;
+        let color_active = self.config.color_profile != ColorProfile::Off;
         if !active_eq
             && chorus_mix <= 0.001
             && reverb_mix <= 0.001
             && !swap
+            && !bs2b_active
+            && !color_active
             && (!norm_active || (self.loudness_gain - 1.0).abs() <= 1e-4)
         {
             return;
@@ -931,6 +1291,12 @@ impl MasterDspChain {
                 let (rl, rr) = self.reverb.process_sample(l, r);
                 l = l * (1.0 - reverb_mix * 0.35) + rl * reverb_mix;
                 r = r * (1.0 - reverb_mix * 0.35) + rr * reverb_mix;
+            }
+            if color_active {
+                (l, r) = self.color.process_sample(l, r);
+            }
+            if bs2b_active {
+                (l, r) = self.bs2b.process_sample(l, r);
             }
             l *= gain;
             r *= gain;
@@ -1057,6 +1423,13 @@ impl EbuR128Meter {
     }
 }
 
+/// Equal-power crossfade gains `(fade_out, fade_in)` for normalized progress `t in 0.0..=1.0`.
+#[inline]
+pub fn equal_power_gains(t: f32) -> (f32, f32) {
+    let angle = t.clamp(0.0, 1.0) * std::f32::consts::FRAC_PI_2;
+    (angle.cos(), angle.sin())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1107,5 +1480,38 @@ mod tests {
         assert!(cfg.validate().is_err());
         cfg.fadeout_secs = 5.0;
         assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
+    fn bs2b_crossfeeds_hard_panned_low_frequency_signal() {
+        let mut chain = MasterDspChain::new(48_000);
+        chain.set_config(&MasterDspConfig {
+            bs2b: Bs2bPreset::Default,
+            ..MasterDspConfig::default()
+        });
+        let mut left = [0.0_f32; 512];
+        let mut right = [0.0_f32; 512];
+        for (i, s) in left.iter_mut().enumerate() {
+            *s = (std::f32::consts::TAU * 200.0 * (i as f32) / 48_000.0).sin() * 0.5;
+        }
+        chain.process_block(&mut left, &mut right);
+        let right_peak = right.iter().fold(0.0_f32, |m, &v| m.max(v.abs()));
+        assert!(right_peak > 0.05 && right_peak < 0.5);
+        assert!(left.iter().chain(&right).all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn retro_color_profiles_stay_finite_and_bounded() {
+        for profile in ColorProfile::ALL {
+            let mut chain = MasterDspChain::new(48_000);
+            chain.set_config(&MasterDspConfig {
+                color_profile: profile,
+                ..MasterDspConfig::default()
+            });
+            let mut left = [0.4_f32; 256];
+            let mut right = [-0.4_f32; 256];
+            chain.process_block(&mut left, &mut right);
+            assert!(left.iter().chain(&right).all(|v| v.is_finite() && v.abs() <= 1.0));
+        }
     }
 }

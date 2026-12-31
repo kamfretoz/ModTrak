@@ -169,7 +169,8 @@ pub mod midi {
             bytes: &[u8],
             mut continue_indexing: impl FnMut() -> bool,
         ) -> Result<Self, TimelineError> {
-            let parsed = smf::parse_smf(bytes, &mut continue_indexing)?;
+            let normalized = crate::audio::midi::containers::normalize_to_smf(bytes);
+            let parsed = smf::parse_smf(&normalized, &mut continue_indexing)?;
             let mut active: Vec<VecDeque<usize>> = (0..16 * 128).map(|_| VecDeque::new()).collect();
             let mut notes = Vec::<Note>::new();
             let mut diagnostics = Diagnostics::default();
@@ -308,11 +309,16 @@ pub mod midi {
                                     raw_time_sigs.push((ev.tick, num, denom));
                                 }
                             }
-                            MetaMessage::Lyric(raw) | MetaMessage::Marker(raw)
+                            MetaMessage::Lyric(raw)
+                            | MetaMessage::Marker(raw)
+                            | MetaMessage::Text(raw)
                                 if lyrics.len() < META_EVENT_LIMIT =>
                             {
-                                let text = String::from_utf8_lossy(raw).trim().to_owned();
-                                if !text.is_empty() {
+                                let text = String::from_utf8_lossy(raw)
+                                    .trim_start_matches(['/', '\\'])
+                                    .trim()
+                                    .to_owned();
+                                if !text.is_empty() && !text.starts_with('@') {
                                     lyrics.push(TextEventPoint { seconds, text });
                                 }
                             }

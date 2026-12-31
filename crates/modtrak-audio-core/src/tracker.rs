@@ -142,6 +142,9 @@ pub struct TrackerViewport {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TrackerRequest {
     pub order: usize,
+    /// When `Some(pat)`, fetch rows directly from raw pattern `pat` (including unused/hidden
+    /// patterns not referenced by the order list) instead of resolving `order -> pattern`.
+    pub raw_pattern: Option<usize>,
     pub order_start: usize,
     pub order_len: usize,
     pub first_row: usize,
@@ -200,8 +203,10 @@ pub struct LiveMixState {
     pub muted_instruments: Vec<bool>,
     /// Hardware / resampler DSP parameters.
     pub dsp: TrackerDspConfig,
-    /// Master EQ / Reverb / Chorus / Loudness normalization config.
+    /// Master EQ / Reverb / Chorus / BS2B / Retro Color / Loudness normalization config.
     pub master_dsp: crate::dsp::MasterDspConfig,
+    /// Per-chip hardware overrides (SID clock/filter, SNES echo mute, NES clock).
+    pub chip_dsp: crate::dsp::ChipDspConfig,
     /// Optional measured integrated loudness (LUFS) for active track.
     pub track_loudness_lufs: Option<f32>,
     /// Playback tempo multiplier (`0.25..=2.0`, `1.0` = normal).
@@ -224,6 +229,7 @@ impl Default for LiveMixState {
             muted_instruments: Vec::new(),
             dsp: TrackerDspConfig::default(),
             master_dsp: crate::dsp::MasterDspConfig::default(),
+            chip_dsp: crate::dsp::ChipDspConfig::default(),
             track_loudness_lufs: None,
             tempo_factor: 1.0,
             pitch_factor: 1.0,

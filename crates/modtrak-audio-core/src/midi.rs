@@ -68,10 +68,11 @@ impl MidiMessageData {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct YmfMidiConfig {
     pub bank_id: u16,
     pub num_chips: u8,
+    pub custom_bank_bytes: Option<std::sync::Arc<[u8]>>,
 }
 
 impl Default for YmfMidiConfig {
@@ -79,6 +80,7 @@ impl Default for YmfMidiConfig {
         Self {
             bank_id: 0,
             num_chips: 4,
+            custom_bank_bytes: None,
         }
     }
 }

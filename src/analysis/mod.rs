@@ -1,4 +1,5 @@
 pub mod analyzer;
+pub mod chroma;
 pub mod scope_trigger;
 pub mod simd;
 pub mod worker;

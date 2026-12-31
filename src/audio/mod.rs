@@ -29,6 +29,7 @@ pub enum InspectedFileInfo {
     Tracker {
         metadata: TrackerMetadata,
         duration_seconds: Option<f64>,
+        nfo: Option<(String, String)>,
     },
     Midi {
         format: u8,
@@ -37,24 +38,38 @@ pub enum InspectedFileInfo {
         duration_seconds: f64,
         events: usize,
         channels: Vec<u8>,
+        nfo: Option<(String, String)>,
     },
     Chip {
         metadata: ChipMetadata,
         stil: Option<String>,
         buglist: Option<String>,
+        nfo: Option<(String, String)>,
     },
+}
+
+impl InspectedFileInfo {
+    pub fn nfo(&self) -> Option<&(String, String)> {
+        match self {
+            Self::Tracker { nfo, .. } | Self::Midi { nfo, .. } | Self::Chip { nfo, .. } => {
+                nfo.as_ref()
+            }
+        }
+    }
 }
 
 pub fn inspect_audio_file(
     path: &Path,
     tracker_engine: TrackerEngineChoice,
 ) -> Result<InspectedFileInfo, String> {
+    let nfo = archive::find_companion_nfo(path);
     if crate::library::import::is_chip_extension(path) {
         return chip::ChipPlayback::inspect_file_with_hvsc(path)
             .map(|(metadata, stil, buglist)| InspectedFileInfo::Chip {
                 metadata,
                 stil,
                 buglist,
+                nfo,
             })
             .map_err(|err| err.to_string());
     }
@@ -94,6 +109,7 @@ pub fn inspect_audio_file(
             duration_seconds,
             events,
             channels,
+            nfo,
         });
     }
 
@@ -106,6 +122,7 @@ pub fn inspect_audio_file(
             Ok(InspectedFileInfo::Tracker {
                 metadata,
                 duration_seconds,
+                nfo,
             })
         }
         Err(err) => {
@@ -141,6 +158,7 @@ pub fn inspect_audio_file(
                         extra: parsed.extra,
                     },
                     duration_seconds,
+                    nfo,
                 });
             }
             Err(err.to_string())

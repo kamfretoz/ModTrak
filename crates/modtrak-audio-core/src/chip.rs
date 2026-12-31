@@ -441,4 +441,5 @@ pub trait ChipBackend {
     fn set_voice_mute(&mut self, voice: usize, muted: bool);
     fn telemetry(&self) -> ChipTelemetry;
     fn copy_voice_scopes(&self, out: &mut [[f32; CHANNEL_SCOPE_SAMPLES]]) -> usize;
+    fn apply_chip_dsp(&mut self, _config: &crate::dsp::ChipDspConfig) {}
 }

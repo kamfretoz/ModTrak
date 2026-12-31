@@ -190,3 +190,151 @@ pub fn read_member_bounded(
     }
     Err(ArchiveError::NotFound(member.to_owned()))
 }
+
+const MAX_NFO_BYTES: u64 = 256 * 1024;
+
+/// Decodes raw `.nfo` / `file_id.diz` bytes using CP437 for bytes `0x80..=0xFF`, preserving newlines.
+pub fn decode_cp437_multiline(bytes: &[u8]) -> String {
+    const CP437_HIGH: [char; 128] = [
+        'Ç', 'ü', 'é', 'â', 'ä', 'à', 'å', 'ç', 'ê', 'ë', 'è', 'ï', 'î', 'ì', 'Ä', 'Å',
+        'É', 'æ', 'Æ', 'ô', 'ö', 'ò', 'û', 'ù', 'ÿ', 'Ö', 'Ü', '¢', '£', '¥', '₧', 'ƒ',
+        'á', 'í', 'ó', 'ú', 'ñ', 'Ñ', 'ª', 'º', '¿', '⌐', '¬', '½', '¼', '¡', '«', '»',
+        '░', '▒', '▓', '│', '┤', '╡', '╢', '╖', '╕', '╣', '║', '╗', '╝', '╜', '╛', '┐',
+        '└', '┴', '┬', '├', '─', '┼', '╞', '╟', '╚', '╔', '╩', '╦', '╠', '═', '╬', '╧',
+        '╨', '╤', '╥', '╙', '╘', '╒', '╓', '╫', '╪', '┘', '┌', '█', '▄', '▌', '▐', '▀',
+        'α', 'ß', 'Γ', 'π', 'Σ', 'σ', 'µ', 'τ', 'Φ', 'Θ', 'Ω', 'δ', '∞', 'φ', 'ε', '∩',
+        '≡', '±', '≥', '≤', '⌠', '⌡', '÷', '≈', '°', '∙', '·', '√', 'ⁿ', '²', '■', ' ',
+    ];
+    let mut out = String::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match b {
+            b'\r' => {
+                if bytes.get(i + 1) == Some(&b'\n') {
+                    i += 1;
+                }
+                out.push('\n');
+            }
+            b'\n' => out.push('\n'),
+            b'\t' => out.push_str("    "),
+            0x20..=0x7E => out.push(char::from(b)),
+            0x80..=0xFF => out.push(CP437_HIGH[usize::from(b - 0x80)]),
+            _ => {}
+        }
+        i += 1;
+    }
+    out.trim_end().to_owned()
+}
+
+fn nfo_candidate_priority(candidate_name: &str, track_stem_lower: &str) -> Option<u8> {
+    let base = candidate_name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(candidate_name)
+        .to_ascii_lowercase();
+    if base == format!("{track_stem_lower}.nfo") {
+        return Some(0);
+    }
+    if base == "file_id.diz" {
+        return Some(1);
+    }
+    if base.ends_with(".nfo") {
+        return Some(2);
+    }
+    if base == format!("{track_stem_lower}.txt") {
+        return Some(3);
+    }
+    None
+}
+
+/// Looks up a matching `.nfo`, `file_id.diz`, or same-stem `.txt` next to `track_path`
+/// (or inside its parent archive for `archive::member` virtual paths).
+/// Returns `(display_filename, decoded_cp437_text)`.
+pub fn find_companion_nfo(track_path: &Path) -> Option<(String, String)> {
+    if let Some((archive_path, member)) = split_virtual_path(track_path) {
+        let stem_lower = Path::new(&member)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let mut archive = open_archive_path(&archive_path).ok()?;
+        let mut best: Option<(u8, String, Vec<u8>)> = None;
+        let mut count = 0usize;
+        while let Ok(Some(entry)) = archive.next_entry() {
+            count += 1;
+            if count > MAX_ARCHIVE_ENTRIES {
+                break;
+            }
+            if entry.is_directory()
+                || entry.is_encrypted()
+                || entry.link_target().is_some()
+                || entry.original_size() > MAX_NFO_BYTES
+            {
+                continue;
+            }
+            let name = entry.name().to_owned();
+            if !is_safe_member_name(&name) {
+                continue;
+            }
+            let Some(prio) = nfo_candidate_priority(&name, &stem_lower) else {
+                continue;
+            };
+            if best.as_ref().is_some_and(|(bp, _, _)| *bp <= prio) {
+                continue;
+            }
+            let mut writer = BoundedWriter::new(MAX_NFO_BYTES, entry.original_size());
+            if archive.read_to(&entry, &mut writer).is_ok() && !writer.buf.is_empty() {
+                best = Some((prio, name, writer.buf));
+                if prio == 0 {
+                    break;
+                }
+            }
+        }
+        return best.map(|(_, name, bytes)| (name, decode_cp437_multiline(&bytes)));
+    }
+
+    let parent = track_path.parent()?;
+    let stem_lower = track_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let entries = std::fs::read_dir(parent).ok()?;
+    let mut best: Option<(u8, String, PathBuf)> = None;
+    for entry in entries.flatten().take(512) {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if !ft.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(prio) = nfo_candidate_priority(&name, &stem_lower) else {
+            continue;
+        };
+        if best.as_ref().is_none_or(|(bp, _, _)| prio < *bp) {
+            best = Some((prio, name, entry.path()));
+            if prio == 0 {
+                break;
+            }
+        }
+    }
+    let (_, name, path) = best?;
+    let bytes = crate::audio::read::read_bounded_regular(&path, MAX_NFO_BYTES).ok()?;
+    if bytes.is_empty() {
+        return None;
+    }
+    Some((name, decode_cp437_multiline(&bytes)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cp437_multiline_decodes_box_art_and_crlf() {
+        let raw = b"\xC9\xCD\xBB\r\n\xBAHI\xBA\n";
+        assert_eq!(decode_cp437_multiline(raw), "╔═╗\n║HI║");
+    }
+}
