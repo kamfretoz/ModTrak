@@ -147,6 +147,10 @@ pub(in crate::ui) fn render(frame: &mut Frame<'_>, app: &mut App, main: Rect) {
                     "ListenBrainz Token",
                     "User token, hidden while typing (empty clears)",
                 ),
+                crate::ui::settings::SettingId::HvscRoot => (
+                    "HVSC Root",
+                    "Path to HVSC directory (empty clears)",
+                ),
                 _ => ("Edit setting", "Leave empty to clear"),
             };
             let displayed = if *masked {

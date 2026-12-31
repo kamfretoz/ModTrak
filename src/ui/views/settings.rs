@@ -69,6 +69,7 @@ pub enum SettingId {
     SidFilter,
     SnesEchoMute,
     NesClock,
+    HvscRoot,
     // Playback
     LoopPolicy,
     LoopCount,
@@ -358,6 +359,12 @@ pub const SETTINGS_SPECS: &[SettingSpec] = &[
     },
     SettingSpec {
         id: SettingId::NesClock,
+        category: SettingsCategory::Engines,
+        subtab: 2,
+        group: Some("Chiptune"),
+    },
+    SettingSpec {
+        id: SettingId::HvscRoot,
         category: SettingsCategory::Engines,
         subtab: 2,
         group: Some("Chiptune"),
@@ -799,7 +806,7 @@ pub fn setting_meta(id: SettingId) -> (&'static str, &'static str, Option<&'stat
         SettingId::OplBank => ("OPL3 Bank", "Built-in FM patch bank for OPL3", None),
         SettingId::CustomOplBank => (
             "Custom OPL Bank",
-            "External .wopl/.op2/.ad/.opl/.tmb path (set in settings.toml; Enter clears)",
+            "External .wopl/.op2/.ad/.opl/.tmb path (Enter to edit)",
             None,
         ),
         SettingId::MidiOutPort => ("MIDI Out Port", "External MIDI destination", Some("F5")),
@@ -819,6 +826,11 @@ pub fn setting_meta(id: SettingId) -> (&'static str, &'static str, Option<&'stat
         SettingId::SidFilter => ("SID Filter", "Enable MOS 6581/8580 analog filter routing", None),
         SettingId::SnesEchoMute => ("SNES Echo Mute", "Mute the S-DSP Echo/reverb bus independently", None),
         SettingId::NesClock => ("NES Clock", "Force NTSC (60 Hz) or PAL (50 Hz) NES APU timing", None),
+        SettingId::HvscRoot => (
+            "HVSC Root",
+            "High Voltage SID Collection folder for Songlengths.md5 (Enter to edit)",
+            None,
+        ),
         SettingId::AllowQueueDuplicates => {
             ("Allow Duplicates", "Allow same track twice in queue", None)
         }
@@ -1462,6 +1474,19 @@ fn label_and_value(app: &App, id: SettingId) -> (&'static str, String, bool) {
             format!("< {} >", app.chip_dsp.nes_clock.label()),
             false,
         ),
+        SettingId::HvscRoot => {
+            let text = match &app.hvsc_root {
+                Some(path) => {
+                    let name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("HVSC");
+                    format!("{} [Edit]", safe_text(name))
+                }
+                None => "None [Edit]".to_owned(),
+            };
+            (label, text, app.hvsc_root.is_some())
+        }
         SettingId::AllowQueueDuplicates => (
             label,
             format_on_off(app.allow_queue_duplicates, ascii),

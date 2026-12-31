@@ -472,6 +472,11 @@ pub fn reset_single_setting(app: &mut App, id: SettingId) {
             app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
             app.sync_live_mix();
         }
+        SettingId::HvscRoot => {
+            app.hvsc_root = None;
+            crate::audio::chip::set_hvsc_root(None);
+            app.message = "Cleared HVSC root".to_owned();
+        }
         SettingId::CrossfadeSecs => {
             app.master_dsp.crossfade_secs = d.master_dsp.crossfade_secs;
             sync_master_dsp(app);
@@ -944,6 +949,19 @@ pub fn apply_setting(app: &mut App, id: SettingId, forward: bool) {
             app.live_mix.chip_dsp = app.chip_dsp;
             app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
             app.sync_live_mix();
+        }
+        SettingId::HvscRoot => {
+            let text = app
+                .hvsc_root
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            app.modal_cursor = text.len();
+            app.overlay = crate::app::Overlay::SettingText {
+                setting: SettingId::HvscRoot,
+                text,
+                masked: false,
+            };
         }
         SettingId::CrossfadeSecs => {
             let cur = app.master_dsp.crossfade_secs;
