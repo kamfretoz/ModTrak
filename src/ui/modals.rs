@@ -127,10 +127,6 @@ pub(in crate::ui) fn render(frame: &mut Frame<'_>, app: &mut App, main: Rect) {
             masked,
         } => {
             let (title, hint) = match setting {
-                crate::ui::settings::SettingId::CustomOplBank => (
-                    "Custom OPL Bank",
-                    "Path to .wopl/.op2/.ad/.opl/.tmb (empty clears)",
-                ),
                 crate::ui::settings::SettingId::DiscordClientId => (
                     "Discord Client ID",
                     "Discord application ID (empty clears)",
@@ -138,10 +134,6 @@ pub(in crate::ui) fn render(frame: &mut Frame<'_>, app: &mut App, main: Rect) {
                 crate::ui::settings::SettingId::ListenBrainzToken => (
                     "ListenBrainz Token",
                     "User token, hidden while typing (empty clears)",
-                ),
-                crate::ui::settings::SettingId::HvscRoot => (
-                    "HVSC Root",
-                    "Path to HVSC directory (empty clears)",
                 ),
                 _ => ("Edit setting", "Leave empty to clear"),
             };

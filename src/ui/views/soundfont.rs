@@ -8,7 +8,7 @@ use ratatui::{
 
 use crate::app::{
     App, Overlay,
-    soundfont::{Focus, Phase},
+    soundfont::{Focus, Kind, Phase},
 };
 use crate::ui::{
     FOCUS, INFO, MUTED, PLAYING, TEXT, WARNING,
@@ -47,7 +47,9 @@ pub(in crate::ui) fn render(frame: &mut Frame<'_>, app: &mut App, main: Rect) {
         Phase::Idle if picker.and_then(|p| p.notice.as_deref()).is_some() => {
             picker.and_then(|p| p.notice.clone()).unwrap_or_default()
         }
-        Phase::Idle if app.waiting_bank => "MIDI needs a SoundFont (.sf2).".to_owned(),
+        Phase::Idle if app.waiting_bank && dialog.kind == Kind::SoundFont => {
+            "MIDI needs a SoundFont (.sf2).".to_owned()
+        }
         Phase::Idle => String::new(),
     };
     let has_notice = matches!(dialog.phase, Phase::Idle)
@@ -69,6 +71,10 @@ fn render_inner(
     reason: &str,
     has_notice: bool,
 ) -> Option<BankHit> {
+    let Overlay::Bank(dialog) = &app.overlay else {
+        return None;
+    };
+    let kind = dialog.kind;
     let (area, surface) = crate::ui::modals::prepare_picker_surface(frame, app, main)?;
 
     let mut bank_hit = BankHit {
@@ -86,6 +92,14 @@ fn render_inner(
             ("↑/↓", "move"),
             ("Enter", "apply"),
             ("Esc", "cancel"),
+            ("F2", "notes"),
+        ]
+    } else if kind.spec().picks_dirs() {
+        &[
+            ("Esc", "cancel"),
+            ("Enter", "open"),
+            ("Space", "use dir"),
+            ("Tab", "focus"),
             ("F2", "notes"),
         ]
     } else {
@@ -106,7 +120,7 @@ fn render_inner(
             app.ascii_mode,
             area,
             &BorderChrome {
-                top_left: "SoundFont (.sf2)",
+                top_left: kind.spec().title,
                 top_right: None,
                 left_bottom: None,
                 center_bottom: None,
@@ -122,7 +136,8 @@ fn render_inner(
         return Some(bank_hit);
     }
 
-    let accepted = app.bank.as_ref().map_or_else(
+    let accepted_path = app.picker_accepted(kind);
+    let accepted = accepted_path.map_or_else(
         || "none".to_owned(),
         |bank| safe_text(&bank.to_string_lossy()).into_owned(),
     );
@@ -137,7 +152,7 @@ fn render_inner(
         });
 
     if inner.height <= 7 {
-        let brief = if reason.contains("SoundFont path not found") {
+        let brief = if reason.contains("path not found") {
             "ERROR path not found".to_owned()
         } else if reason.contains("RIFF chunk") {
             "ERROR SF2 RIFF".to_owned()
@@ -149,7 +164,7 @@ fn render_inner(
             reason.to_owned()
         };
         let selected = picker.and_then(|p| p.selected()).map_or_else(
-            || "No SF2 files".to_owned(),
+            || kind.spec().empty_hint.to_owned(),
             |entry| {
                 format!(
                     "> {}",
@@ -166,12 +181,12 @@ fn render_inner(
             Focus::Path => format!("Path: {}", safe_text(path_text)),
         };
         let focus_title = match focus {
-            Focus::Browse => "SF2 Browse",
-            Focus::Path => "SF2 Path",
+            Focus::Browse => format!("{} Browse", kind.spec().short),
+            Focus::Path => format!("{} Path", kind.spec().short),
         };
         let lines = if inner.height <= 4 {
             [
-                focus_title.to_owned(),
+                focus_title,
                 brief,
                 field,
                 format!("Base: {base}"),
@@ -179,7 +194,7 @@ fn render_inner(
             ]
         } else {
             [
-                focus_title.to_owned(),
+                focus_title,
                 format!("Accepted: {accepted}"),
                 format!("Base: {base}"),
                 field,
@@ -243,12 +258,17 @@ fn render_inner(
 
     let right_tabs_badge = picker.and_then(|p| {
         if p.query.is_empty() && focus == Focus::Browse && rows[0].width >= 44 {
-            let hint = if cfg!(windows) && rows[0].width >= 54 {
-                "/ filter  ~ home  s sys  d drives"
-            } else {
-                "/ filter  ~ home  s sys"
-            };
-            Some((hint.to_owned(), MUTED))
+            let mut hint = String::from("/ filter  ~ home");
+            if kind.spec().system_dirs {
+                hint.push_str("  s sys");
+            }
+            if kind.spec().picks_dirs() {
+                hint.push_str("  Space use dir");
+            }
+            if cfg!(windows) && rows[0].width >= 54 {
+                hint.push_str("  d drives");
+            }
+            Some((hint, MUTED))
         } else {
             None
         }
@@ -285,14 +305,14 @@ fn render_inner(
 
     // Row 2: Accepted SoundFont (tail-clip long paths so .sf2 filename stays visible)
     let acc_prefix = "Accepted: ";
-    let stack_badge = if app.extra_banks.is_empty() {
+    let stack_badge = if app.extra_banks.is_empty() || !kind.spec().stackable {
         String::new()
     } else {
         format!("  [+{} stacked]", app.extra_banks.len())
     };
     let acc_budget =
         usize::from(rows[2].width).saturating_sub(acc_prefix.len() + stack_badge.len());
-    let acc_clipped = if app.bank.is_some() {
+    let acc_clipped = if accepted_path.is_some() {
         tail_clip(&accepted, acc_budget, app.ascii_mode)
     } else {
         std::borrow::Cow::Owned(accepted.clone())
@@ -302,7 +322,10 @@ fn render_inner(
             Span::styled(acc_prefix, surface.fg(ink(app, MUTED))),
             Span::styled(
                 acc_clipped,
-                surface.fg(ink(app, if app.bank.is_some() { PLAYING } else { MUTED })),
+                surface.fg(ink(
+                    app,
+                    if accepted_path.is_some() { PLAYING } else { MUTED },
+                )),
             ),
             Span::styled(stack_badge, surface.fg(ink(app, INFO))),
         ])),
@@ -352,7 +375,7 @@ fn render_inner(
             .map(|entry| {
                 let is_accepted = !entry.parent
                     && !entry.directory
-                    && app.bank.as_deref() == Some(entry.path.as_path());
+                    && accepted_path == Some(entry.path.as_path());
                 let (glyph, glyph_color) = if entry.parent || entry.directory {
                     ("/", INFO)
                 } else if is_accepted {
@@ -413,13 +436,19 @@ fn render_inner(
             })
             .collect();
 
-        let has_files = visible.iter().any(|e| !e.directory);
+        let has_files = visible.iter().any(|e| {
+            if kind.spec().picks_dirs() {
+                e.directory && !e.parent
+            } else {
+                !e.directory
+            }
+        });
         let entry_len = visible.len();
         if !picker.loading && !has_files && visible.len() < body_rows {
             let hint = if !picker.query.is_empty() {
                 "  No matches".to_owned()
             } else {
-                "  No .sf2 files".to_owned()
+                format!("  {}", kind.spec().empty_hint)
             };
             items.push(ListItem::new(Line::from(Span::styled(
                 clip_ellipsis(&hint, item_w, app.ascii_mode).into_owned(),

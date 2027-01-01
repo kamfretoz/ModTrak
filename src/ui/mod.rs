@@ -1107,7 +1107,8 @@ fn render_micro_screen(frame: &mut Frame<'_>, app: &App, area: Rect, state_label
         ),
         crate::app::Overlay::Bank(dialog) => (
             format!(
-                "SF2: {}{cursor}\nEnter OK Esc Cancel",
+                "{}: {}{cursor}\nEnter OK Esc Cancel",
+                dialog.kind.spec().short,
                 safe_text(&dialog.text)
             ),
             TEXT,

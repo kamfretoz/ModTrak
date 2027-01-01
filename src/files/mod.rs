@@ -1,6 +1,6 @@
 mod picker;
 mod worker;
-pub use picker::Picker;
+pub use picker::{Picker, PickerSpec};
 
 
 use std::{

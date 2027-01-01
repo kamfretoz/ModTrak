@@ -960,19 +960,7 @@ pub fn apply_setting(app: &mut App, id: SettingId, forward: bool) {
             app.live_mix.revision = app.live_mix.revision.wrapping_add(1);
             app.sync_live_mix();
         }
-        SettingId::HvscRoot => {
-            let text = app
-                .hvsc_root
-                .as_ref()
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            app.modal_cursor = text.len();
-            app.overlay = crate::app::Overlay::SettingText {
-                setting: SettingId::HvscRoot,
-                text,
-                masked: false,
-            };
-        }
+        SettingId::HvscRoot => app.open_hvsc_root_picker(),
         SettingId::CrossfadeSecs => {
             let cur = app.master_dsp.crossfade_secs;
             let next = if forward {
@@ -1165,19 +1153,7 @@ pub fn apply_setting(app: &mut App, id: SettingId, forward: bool) {
                 }
             }
         }
-        SettingId::CustomOplBank => {
-            let text = app
-                .custom_opl_bank
-                .as_ref()
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            app.modal_cursor = text.len();
-            app.overlay = crate::app::Overlay::SettingText {
-                setting: SettingId::CustomOplBank,
-                text,
-                masked: false,
-            };
-        }
+        SettingId::CustomOplBank => app.open_opl_bank_picker(),
         SettingId::MidiCcBindings => {
             if !app.midi_cc_bindings.is_empty() {
                 let count = app.midi_cc_bindings.len();

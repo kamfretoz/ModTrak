@@ -76,7 +76,7 @@ fn windows_drive_entries() -> Vec<Entry> {
 fn load(
     path: &Path,
     hidden: bool,
-    keep: fn(&Path, bool) -> bool,
+    keep: impl Fn(&Path, bool) -> bool,
 ) -> std::io::Result<(PathBuf, Vec<Entry>)> {
     #[cfg(windows)]
     if path.as_os_str().is_empty() {
@@ -355,16 +355,11 @@ pub(super) struct InitialDirs {
     pub process: PathBuf,
 }
 
-pub(super) enum PickerMode {
-    SoundFont,
-    Directory,
-}
-
 pub(super) enum PickerAction {
     Start {
         accepted: Option<PathBuf>,
         library: Option<PathBuf>,
-        mode: PickerMode,
+        spec: crate::files::PickerSpec,
     },
     Navigate(PathBuf),
     Home,

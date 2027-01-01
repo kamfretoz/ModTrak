@@ -236,7 +236,7 @@ impl App {
     pub fn open_library_folder_picker(&mut self) {
         let (focus, path_text, path_dirty) = if let Some(browser) = &mut self.browser {
             let start = (!browser.cwd.as_os_str().is_empty()).then(|| browser.cwd.clone());
-            browser.open_directory_picker(start);
+            browser.open_picker(crate::files::PickerSpec::LIBRARY_FOLDER, None, start);
             let initial = browser
                 .picker
                 .as_ref()

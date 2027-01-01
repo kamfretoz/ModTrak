@@ -1,7 +1,24 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::{App, Overlay};
-use crate::files::Movement;
+use crate::files::{Movement, PickerSpec};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    SoundFont,
+    OplBank,
+    HvscRoot,
+}
+
+impl Kind {
+    pub const fn spec(self) -> PickerSpec {
+        match self {
+            Self::SoundFont => PickerSpec::SOUNDFONT,
+            Self::OplBank => PickerSpec::OPL_BANK,
+            Self::HvscRoot => PickerSpec::HVSC_ROOT,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Focus {
@@ -19,14 +36,16 @@ pub enum Phase {
 
 #[derive(Debug)]
 pub struct Dialog {
+    pub kind: Kind,
     pub text: String,
     pub focus: Focus,
     pub phase: Phase,
 }
 
 impl Dialog {
-    pub fn new(text: String) -> Self {
+    pub fn new(kind: Kind, text: String) -> Self {
         Self {
+            kind,
             text,
             focus: Focus::Browse,
             phase: Phase::Idle,
@@ -36,30 +55,52 @@ impl Dialog {
 
 impl App {
     pub fn open_bank(&mut self) {
+        self.open_picker_dialog(Kind::SoundFont);
+    }
+
+    pub fn open_opl_bank_picker(&mut self) {
+        self.open_picker_dialog(Kind::OplBank);
+    }
+
+    pub fn open_hvsc_root_picker(&mut self) {
+        self.open_picker_dialog(Kind::HvscRoot);
+    }
+
+    pub fn picker_accepted(&self, kind: Kind) -> Option<&Path> {
+        match kind {
+            Kind::SoundFont => self.bank.as_deref(),
+            Kind::OplBank => self.custom_opl_bank.as_deref(),
+            Kind::HvscRoot => self.hvsc_root.as_deref(),
+        }
+    }
+
+    fn open_picker_dialog(&mut self, kind: Kind) {
         if matches!(self.overlay, Overlay::Bank(_)) {
             let pending = (self.pending_entry, self.waiting_bank);
             self.cancel_bank();
             (self.pending_entry, self.waiting_bank) = pending;
         }
-        let text = self
-            .bank
+        let accepted = self.picker_accepted(kind).map(Path::to_path_buf);
+        let text = accepted
             .as_ref()
-            .map_or_else(String::new, |bank| bank.to_string_lossy().into_owned());
+            .map_or_else(String::new, |path| path.to_string_lossy().into_owned());
         if let Some(browser) = &mut self.browser {
             let library = Some(browser.cwd.clone());
-            browser.open_picker(self.bank.clone(), library);
+            browser.open_picker(kind.spec(), accepted, library);
         }
-        self.overlay = Overlay::Bank(Dialog::new(text));
+        self.overlay = Overlay::Bank(Dialog::new(kind, text));
     }
 
     pub fn cancel_bank(&mut self) {
         if let Some(browser) = &mut self.browser {
             browser.close_picker();
         }
-        self.bank_validation = None;
-        self.clear_restore_bank(true);
-        self.waiting_bank = false;
-        self.pending_entry = None;
+        if !matches!(&self.overlay, Overlay::Bank(dialog) if dialog.kind != Kind::SoundFont) {
+            self.bank_validation = None;
+            self.clear_restore_bank(true);
+            self.waiting_bank = false;
+            self.pending_entry = None;
+        }
         self.overlay = Overlay::None;
     }
 
@@ -79,10 +120,15 @@ impl App {
         if !matches!(dialog.phase, Phase::Resolving(expected) if expected == id) {
             return false;
         }
+        let kind = dialog.kind;
         match result {
-            Ok(path) => self.select_bank(path),
+            Ok(path) => match kind {
+                Kind::SoundFont => self.select_bank(path),
+                Kind::OplBank => self.apply_opl_bank(path),
+                Kind::HvscRoot => self.apply_hvsc_root(path),
+            },
             Err(error) => {
-                let reason = format!("! ERROR SoundFont path: {error}");
+                let reason = format!("! ERROR {} path: {error}", kind.spec().name);
                 if let Overlay::Bank(dialog) = &mut self.overlay {
                     dialog.phase = Phase::Error(reason.clone());
                 }
@@ -97,7 +143,7 @@ impl App {
             return;
         };
         if dialog.text.trim().is_empty() {
-            dialog.phase = Phase::Error("! ERROR Enter an SF2/SF3 file path".to_owned());
+            dialog.phase = Phase::Error(format!("! ERROR Enter {}", dialog.kind.spec().input_noun));
             return;
         }
         let text = dialog.text.clone();
@@ -114,8 +160,42 @@ impl App {
                 dialog.phase = Phase::Resolving(id);
             }
         } else {
-            dialog.phase = Phase::Error("! ERROR SoundFont browser unavailable".to_owned());
+            dialog.phase = Phase::Error("! ERROR File browser unavailable".to_owned());
         }
+    }
+
+    pub fn submit_bank_current_dir(&mut self) {
+        let Some(cwd) = self
+            .browser
+            .as_ref()
+            .and_then(|browser| browser.picker.as_ref())
+            .filter(|picker| !picker.loading && !picker.cwd.as_os_str().is_empty())
+            .map(|picker| picker.cwd.clone())
+        else {
+            return;
+        };
+        self.apply_hvsc_root(cwd);
+    }
+
+    fn close_picker_dialog(&mut self) {
+        if let Some(browser) = &mut self.browser {
+            browser.close_picker();
+        }
+        self.overlay = Overlay::None;
+    }
+
+    fn apply_opl_bank(&mut self, path: PathBuf) {
+        self.close_picker_dialog();
+        self.message = format!("Custom OPL bank: {}", path.display());
+        self.custom_opl_bank = Some(path);
+        let _ = self.reload_current_for_engine_change(false);
+    }
+
+    fn apply_hvsc_root(&mut self, path: PathBuf) {
+        self.close_picker_dialog();
+        crate::audio::chip::set_hvsc_root(Some(path.clone()));
+        self.message = format!("HVSC root: {}", path.display());
+        self.hvsc_root = Some(path);
     }
 
     pub fn submit_bank_browse(&mut self) {

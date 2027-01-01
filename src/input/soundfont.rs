@@ -91,8 +91,8 @@ pub(super) fn handle(app: &mut App, key: KeyEvent) {
         return;
     }
 
-    let Some(focus) = (match &app.overlay {
-        Overlay::Bank(dialog) => Some(dialog.focus),
+    let Some((focus, kind)) = (match &app.overlay {
+        Overlay::Bank(dialog) => Some((dialog.focus, dialog.kind)),
         _ => None,
     }) else {
         return;
@@ -115,7 +115,10 @@ pub(super) fn handle(app: &mut App, key: KeyEvent) {
             match key.code {
                 KeyCode::Enter | KeyCode::Right => app.submit_bank_browse(),
                 KeyCode::Char('l') if vim && no_mods => app.submit_bank_browse(),
-                KeyCode::Char('+' | '=') => {
+                KeyCode::Char(' ') if no_mods && kind.spec().picks_dirs() => {
+                    app.submit_bank_current_dir();
+                }
+                KeyCode::Char('+' | '=') if kind.spec().stackable => {
                     if let Some(entry) = app
                         .browser
                         .as_ref()
@@ -133,7 +136,7 @@ pub(super) fn handle(app: &mut App, key: KeyEvent) {
                         app.commit_state();
                     }
                 }
-                KeyCode::Char('-') => {
+                KeyCode::Char('-') if kind.spec().stackable => {
                     if !app.extra_banks.is_empty() {
                         app.extra_banks.clear();
                         if let Some(c) = &app.controller {
@@ -174,7 +177,7 @@ pub(super) fn handle(app: &mut App, key: KeyEvent) {
                         browser.picker_home();
                     }
                 }
-                KeyCode::Char('s') if no_mods => {
+                KeyCode::Char('s') if no_mods && kind.spec().system_dirs => {
                     app.bank_validation = None;
                     if let Overlay::Bank(dialog) = &mut app.overlay {
                         dialog.phase = Phase::Idle;

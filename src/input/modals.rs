@@ -312,23 +312,6 @@ pub(super) fn overlay(app: &mut App, key: KeyEvent) {
                 {
                     let trimmed = text.trim();
                     match setting {
-                        crate::ui::settings::SettingId::CustomOplBank => {
-                            if trimmed.is_empty() {
-                                app.custom_opl_bank = None;
-                                let _ = app.reload_current_for_engine_change(false);
-                                app.message =
-                                    "Cleared custom OPL bank (using built-in bank)".to_owned();
-                            } else {
-                                let path = std::path::PathBuf::from(trimmed);
-                                if path.is_file() {
-                                    app.custom_opl_bank = Some(path);
-                                    let _ = app.reload_current_for_engine_change(false);
-                                    app.message = format!("Custom OPL bank: {trimmed}");
-                                } else {
-                                    app.message = format!("Custom OPL bank not found: {trimmed}");
-                                }
-                            }
-                        }
                         crate::ui::settings::SettingId::DiscordClientId => {
                             app.discord_client_id =
                                 (!trimmed.is_empty()).then(|| trimmed.to_owned());
@@ -352,22 +335,6 @@ pub(super) fn overlay(app: &mut App, key: KeyEvent) {
                             } else {
                                 "Cleared ListenBrainz token".to_owned()
                             };
-                        }
-                        crate::ui::settings::SettingId::HvscRoot => {
-                            if trimmed.is_empty() {
-                                app.hvsc_root = None;
-                                crate::audio::chip::set_hvsc_root(None);
-                                app.message = "Cleared HVSC root".to_owned();
-                            } else {
-                                let path = std::path::PathBuf::from(trimmed);
-                                if path.is_dir() {
-                                    crate::audio::chip::set_hvsc_root(Some(path.clone()));
-                                    app.hvsc_root = Some(path);
-                                    app.message = format!("HVSC root: {trimmed}");
-                                } else {
-                                    app.message = format!("HVSC directory not found: {trimmed}");
-                                }
-                            }
                         }
                         _ => {}
                     }

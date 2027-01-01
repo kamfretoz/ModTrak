@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
 
-use super::{PickerAction, PickerMode, PickerRequest, Reply, load};
-use crate::files::picker;
+use super::{PickerAction, PickerRequest, Reply, load};
+use crate::files::{PickerSpec, picker};
 
 pub(super) struct WorkerPicker {
     process_cwd: PathBuf,
-    filter: Option<fn(&Path, bool) -> bool>,
+    spec: Option<PickerSpec>,
     hidden: bool,
 }
 
@@ -13,9 +13,14 @@ impl WorkerPicker {
     pub(super) fn new(process_cwd: PathBuf) -> Self {
         Self {
             process_cwd,
-            filter: None,
+            spec: None,
             hidden: false,
         }
+    }
+
+    fn spec(&self) -> std::io::Result<PickerSpec> {
+        self.spec
+            .ok_or_else(|| std::io::Error::other("picker not open"))
     }
 
     pub(super) fn execute(&mut self, request: PickerRequest) -> Reply {
@@ -24,45 +29,39 @@ impl WorkerPicker {
             PickerAction::Start {
                 accepted,
                 library,
-                mode,
+                spec,
             } => {
                 self.hidden = false;
+                self.spec = Some(spec);
                 let home = directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf());
                 let music = user_music_dir();
-                let base = match mode {
-                    PickerMode::SoundFont => [
-                        accepted.as_deref().and_then(Path::parent),
-                        library.as_deref(),
-                        Some(self.process_cwd.as_path()),
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .find(|path| path.is_absolute() && path.is_dir())
-                    .unwrap_or(self.process_cwd.as_path()),
-                    PickerMode::Directory => [
+                let candidates: Vec<Option<&Path>> = if spec.picks_dirs() {
+                    vec![
+                        accepted.as_deref(),
                         library.as_deref(),
                         music.as_deref(),
                         home.as_deref(),
                         Some(self.process_cwd.as_path()),
                     ]
+                } else {
+                    vec![
+                        accepted.as_deref().and_then(Path::parent),
+                        library.as_deref(),
+                        Some(self.process_cwd.as_path()),
+                    ]
+                };
+                let base = candidates
                     .into_iter()
                     .flatten()
                     .find(|path| path.is_absolute() && path.is_dir())
-                    .unwrap_or(self.process_cwd.as_path()),
-                };
-                let filter_fn: fn(&Path, bool) -> bool = match mode {
-                    PickerMode::SoundFont => supported_bank,
-                    PickerMode::Directory => directories_only,
-                };
-                self.filter = Some(filter_fn);
-                let result = load(base, self.hidden, filter_fn);
+                    .unwrap_or(self.process_cwd.as_path());
+                let result = load(base, self.hidden, |p, d| spec.keeps(p, d));
                 Reply::PickerListing { id, result }
             }
             PickerAction::Navigate(path) => {
                 let result = self
-                    .filter
-                    .ok_or_else(|| std::io::Error::other("picker not open"))
-                    .and_then(|keep| load(&path, self.hidden, keep));
+                    .spec()
+                    .and_then(|spec| load(&path, self.hidden, |p, d| spec.keeps(p, d)));
                 Reply::PickerListing { id, result }
             }
             PickerAction::Home => {
@@ -75,9 +74,8 @@ impl WorkerPicker {
                         )
                     })
                     .and_then(|home| {
-                        self.filter
-                            .ok_or_else(|| std::io::Error::other("picker not open"))
-                            .and_then(|keep| load(&home, self.hidden, keep))
+                        self.spec()
+                            .and_then(|spec| load(&home, self.hidden, |p, d| spec.keeps(p, d)))
                     });
                 Reply::PickerListing { id, result }
             }
@@ -98,9 +96,8 @@ impl WorkerPicker {
                         })
                         .map_or(0, |idx| (idx + 1) % dirs.len());
                     let target = &dirs[next_idx];
-                    self.filter
-                        .ok_or_else(|| std::io::Error::other("picker not open"))
-                        .and_then(|keep| load(target, self.hidden, keep))
+                    self.spec()
+                        .and_then(|spec| load(target, self.hidden, |p, d| spec.keeps(p, d)))
                 };
                 Reply::PickerListing { id, result }
             }
@@ -110,31 +107,31 @@ impl WorkerPicker {
                         std::io::Error::new(std::io::ErrorKind::NotFound, "No Music folder found")
                     })
                     .and_then(|dir| {
-                        self.filter
-                            .ok_or_else(|| std::io::Error::other("picker not open"))
-                            .and_then(|keep| load(&dir, self.hidden, keep))
+                        self.spec()
+                            .and_then(|spec| load(&dir, self.hidden, |p, d| spec.keeps(p, d)))
                     });
                 Reply::PickerListing { id, result }
             }
             PickerAction::ToggleHidden { current, hidden } => {
                 self.hidden = hidden;
                 let result = self
-                    .filter
-                    .ok_or_else(|| std::io::Error::other("picker not open"))
-                    .and_then(|keep| load(&current, self.hidden, keep));
+                    .spec()
+                    .and_then(|spec| load(&current, self.hidden, |p, d| spec.keeps(p, d)));
                 Reply::PickerListing { id, result }
             }
             PickerAction::Text { text, base } => {
                 let home = directories::BaseDirs::new().map(|dirs| dirs.home_dir().to_path_buf());
-                Reply::PickerCandidate {
-                    id,
-                    result: picker::resolve(&text, &base, home.as_deref()),
-                }
+                let result = self
+                    .spec()
+                    .and_then(|spec| picker::resolve(&text, &base, home.as_deref(), spec));
+                Reply::PickerCandidate { id, result }
             }
-            PickerAction::Pick { path, base } => Reply::PickerCandidate {
-                id,
-                result: picker::picked(&path, &base),
-            },
+            PickerAction::Pick { path, base } => {
+                let result = self
+                    .spec()
+                    .and_then(|spec| picker::picked(&path, &base, spec));
+                Reply::PickerCandidate { id, result }
+            }
         }
     }
 }
@@ -219,19 +216,4 @@ fn user_music_dir() -> Option<PathBuf> {
         .into_iter()
         .flatten()
         .find(|dir| dir.is_dir())
-}
-
-fn supported_bank(path: &Path, is_dir: bool) -> bool {
-    is_dir
-        || path.is_file()
-            && path
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| {
-                    ext.eq_ignore_ascii_case("sf2") || ext.eq_ignore_ascii_case("sf3")
-                })
-}
-
-fn directories_only(_path: &Path, is_dir: bool) -> bool {
-    is_dir
 }

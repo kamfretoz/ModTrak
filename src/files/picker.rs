@@ -7,8 +7,73 @@ use std::{
 
 use super::{
     Browser, Entry, Movement, matches_query,
-    worker::{PickerAction, PickerMode, PickerRequest},
+    worker::{PickerAction, PickerRequest},
 };
+
+/// Describes one kind of file/folder picker: what it accepts and how it is labelled.
+/// An empty `exts` list makes it a folder picker.
+#[derive(Clone, Copy, Debug)]
+pub struct PickerSpec {
+    pub title: &'static str,
+    pub name: &'static str,
+    pub short: &'static str,
+    pub input_noun: &'static str,
+    pub empty_hint: &'static str,
+    pub exts: &'static [&'static str],
+    pub system_dirs: bool,
+    pub stackable: bool,
+}
+
+impl PickerSpec {
+    pub const SOUNDFONT: Self = Self {
+        title: "SoundFont (.sf2)",
+        name: "SoundFont",
+        short: "SF2",
+        input_noun: "an SF2/SF3 file path",
+        empty_hint: "No .sf2 files",
+        exts: &["sf2", "sf3"],
+        system_dirs: true,
+        stackable: true,
+    };
+    pub const OPL_BANK: Self = Self {
+        title: "Custom OPL Bank",
+        name: "OPL bank",
+        short: "OPL",
+        input_noun: "an OPL bank file path",
+        empty_hint: "No .wopl/.op2/.ad/.opl/.tmb files",
+        exts: &["wopl", "op2", "ad", "opl", "tmb"],
+        system_dirs: false,
+        stackable: false,
+    };
+    pub const HVSC_ROOT: Self = Self {
+        title: "HVSC Root",
+        name: "HVSC root",
+        short: "Dir",
+        input_noun: "a folder path",
+        empty_hint: "No folders",
+        exts: &[],
+        system_dirs: false,
+        stackable: false,
+    };
+    pub const LIBRARY_FOLDER: Self = Self {
+        title: "Library Folder",
+        name: "Folder",
+        short: "Dir",
+        input_noun: "a folder path",
+        empty_hint: "No folders",
+        exts: &[],
+        system_dirs: false,
+        stackable: false,
+    };
+
+    pub const fn picks_dirs(&self) -> bool {
+        self.exts.is_empty()
+    }
+
+    pub(super) fn keeps(&self, path: &Path, is_dir: bool) -> bool {
+        is_dir || (!self.picks_dirs() && path.is_file() && has_ext(path, self.exts))
+    }
+}
 
 pub struct Picker {
     pub cwd: PathBuf,
@@ -180,22 +245,21 @@ impl Browser {
         self.picker_id
     }
 
-    pub fn open_picker(&mut self, accepted: Option<PathBuf>, library: Option<PathBuf>) -> u64 {
-        self.picker = Some(Picker::new(self.cwd.clone()));
+    pub fn open_picker(
+        &mut self,
+        spec: PickerSpec,
+        accepted: Option<PathBuf>,
+        library: Option<PathBuf>,
+    ) -> u64 {
+        let initial = library
+            .clone()
+            .filter(|_| spec.picks_dirs())
+            .unwrap_or_else(|| self.cwd.clone());
+        self.picker = Some(Picker::new(initial));
         self.picker_request(PickerAction::Start {
             accepted,
             library,
-            mode: PickerMode::SoundFont,
-        })
-    }
-
-    pub fn open_directory_picker(&mut self, start_dir: Option<PathBuf>) -> u64 {
-        let initial = start_dir.clone().unwrap_or_else(|| self.cwd.clone());
-        self.picker = Some(Picker::new(initial));
-        self.picker_request(PickerAction::Start {
-            accepted: None,
-            library: start_dir,
-            mode: PickerMode::Directory,
+            spec,
         })
     }
 
@@ -283,18 +347,33 @@ fn home_variant(text: &str, home: Option<&Path>) -> Option<PathBuf> {
     suffix.and_then(|suffix| home.map(|home| home.join(suffix)))
 }
 
-fn is_soundfont_ext(path: &Path) -> bool {
+fn has_ext(path: &Path, exts: &[&str]) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("sf2") || ext.eq_ignore_ascii_case("sf3"))
+        .is_some_and(|ext| exts.iter().any(|want| ext.eq_ignore_ascii_case(want)))
 }
 
-fn regular_sf2(path: &Path) -> io::Result<PathBuf> {
-    let metadata = fs::metadata(path)?;
-    if !metadata.is_file() || !is_soundfont_ext(path) {
+fn regular_dir(path: &Path) -> io::Result<PathBuf> {
+    if !fs::metadata(path)?.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "not a regular SF2/SF3 file",
+            "not a directory",
+        ));
+    }
+    Ok(path.to_path_buf())
+}
+
+fn regular_file(path: &Path, spec: PickerSpec) -> io::Result<PathBuf> {
+    if spec.picks_dirs() {
+        return regular_dir(path);
+    }
+    let what = spec.name;
+    let ext_ok = has_ext(path, spec.exts);
+    let metadata = fs::metadata(path)?;
+    if !metadata.is_file() || !ext_ok {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("not a regular {what} file"),
         ));
     }
     let mut options = fs::OpenOptions::new();
@@ -307,17 +386,22 @@ fn regular_sf2(path: &Path) -> io::Result<PathBuf> {
     if !options.open(path)?.metadata()?.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "not a regular SF2/SF3 file",
+            format!("not a regular {what} file"),
         ));
     }
     Ok(path.to_path_buf())
 }
 
-pub(super) fn picked(path: &Path, base: &Path) -> io::Result<PathBuf> {
-    regular_sf2(&absolute(path, base))
+pub(super) fn picked(path: &Path, base: &Path, spec: PickerSpec) -> io::Result<PathBuf> {
+    regular_file(&absolute(path, base), spec)
 }
 
-pub(super) fn resolve(text: &str, base: &Path, home: Option<&Path>) -> io::Result<PathBuf> {
+pub(super) fn resolve(
+    text: &str,
+    base: &Path,
+    home: Option<&Path>,
+    spec: PickerSpec,
+) -> io::Result<PathBuf> {
     let trimmed = text.trim();
     let unquoted = trimmed
         .strip_prefix('\'')
@@ -345,7 +429,7 @@ pub(super) fn resolve(text: &str, base: &Path, home: Option<&Path>) -> io::Resul
         if !seen.insert(path.clone()) {
             continue;
         }
-        match regular_sf2(&path) {
+        match regular_file(&path, spec) {
             Ok(path) => return Ok(path),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
@@ -353,6 +437,6 @@ pub(super) fn resolve(text: &str, base: &Path, home: Option<&Path>) -> io::Resul
     }
     Err(io::Error::new(
         io::ErrorKind::NotFound,
-        "SoundFont path not found",
+        format!("{} path not found", spec.name),
     ))
 }
