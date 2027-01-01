@@ -1018,27 +1018,24 @@ impl App {
             return;
         };
         let sample_idx = match self.timeline.state.subview {
-            crate::ui::timeline::TrackerSubView::Instruments => assets
-                .instruments
-                .get(self.timeline.state.selected_instrument)
-                .and_then(|inst| {
-                    inst.keymap
-                        .get(usize::from(midi_note.min(119)))
-                        .filter(|(s, _)| *s > 0)
-                        .map(|(s, _)| usize::from(*s - 1))
-                })
-                .or_else(|| {
-                    assets
-                        .instruments
-                        .get(self.timeline.state.selected_instrument)
-                        .and_then(|inst| {
-                            inst.keymap
-                                .iter()
-                                .find(|(s, _)| *s > 0)
-                                .map(|(s, _)| usize::from(*s - 1))
-                        })
-                })
-                .unwrap_or(self.timeline.state.selected_sample),
+            crate::ui::timeline::TrackerSubView::Instruments => {
+                let inst_idx = self.timeline.state.selected_instrument;
+                let Some(inst) = assets.instruments.get(inst_idx) else {
+                    self.message = "No instrument selected to audition".to_owned();
+                    return;
+                };
+                let Some(idx) = inst
+                    .keymap
+                    .get(usize::from(midi_note.min(119)))
+                    .filter(|(s, _)| *s > 0)
+                    .or_else(|| inst.keymap.iter().find(|(s, _)| *s > 0))
+                    .map(|(s, _)| usize::from(*s - 1))
+                else {
+                    self.message = format!("Instrument {:02} has no mapped sample", inst_idx + 1);
+                    return;
+                };
+                idx
+            }
             _ => self.timeline.state.selected_sample,
         };
         let Some(sample) = assets.samples.get(sample_idx) else {

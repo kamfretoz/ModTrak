@@ -90,6 +90,16 @@ fn handle_right_click(app: &mut App, mouse: MouseEvent, pos: Position) {
         app.toggle_channel_solo(ch);
         return;
     }
+    if let Some((_, idx)) = app.hit_map.timeline.as_ref().and_then(|thit| {
+        thit.sample_rows
+            .iter()
+            .find(|(rect, _)| rect.contains(pos))
+            .copied()
+    }) {
+        app.timeline.state.selected_sample = idx;
+        app.toggle_instrument_mute(idx);
+        return;
+    }
     if let Some(hit) = app.hit_map.playlists.filter(|h| h.area.contains(pos)) {
         app.commit_active_filters();
         app.focus = Focus::Browser;
@@ -1066,6 +1076,30 @@ fn handle_left_click(app: &mut App, mouse: MouseEvent, pos: Position) {
             app.toggle_channel_mute(ch);
             return;
         }
+        if let Some((_, idx)) = thit
+            .sample_rows
+            .iter()
+            .find(|(rect, _)| rect.contains(pos))
+            .copied()
+        {
+            app.timeline.state.selected_sample = idx;
+            if app
+                .hit_map
+                .is_double_click(Instant::now(), mouse.column, mouse.row)
+            {
+                app.audition_current_sample(60);
+            }
+            return;
+        }
+        if let Some((_, note)) = thit
+            .piano_keys
+            .iter()
+            .find(|(rect, _)| rect.contains(pos))
+            .copied()
+        {
+            app.audition_current_sample(note);
+            return;
+        }
     }
 
     if let Some(nav) = app.hit_map.settings_nav.clone() {
@@ -1165,6 +1199,17 @@ fn handle_scroll(app: &mut App, pos: Position, up: bool) {
             }
         } else if midi {
             app.timeline.state.scroll_pitch(if up { 3 } else { -3 });
+        } else if app.timeline.state.subview == crate::ui::timeline::TrackerSubView::Samples {
+            let max_idx = app
+                .timeline
+                .assets
+                .as_ref()
+                .map_or(0, |a| a.samples.len().saturating_sub(1));
+            app.timeline.state.selected_sample = if up {
+                app.timeline.state.selected_sample.saturating_sub(1)
+            } else {
+                app.timeline.state.selected_sample.saturating_add(1).min(max_idx)
+            };
         } else {
             app.timeline.state.browse_rows(if up { -3 } else { 3 });
         }

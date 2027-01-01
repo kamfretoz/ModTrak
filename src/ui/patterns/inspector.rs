@@ -16,6 +16,7 @@ use crate::ui::{
     INFO, MUTED, PLAYING, TEXT, WARNING,
     chrome::ink_flag,
     clip_ellipsis,
+    hit_map::TimelineHit,
     kitty::{GraphicPlacement, GraphicSlot, PixelTarget},
     palette::theme_colors,
     pixel_canvas::{PixelCanvas, Rgba},
@@ -50,6 +51,7 @@ pub(in crate::ui) fn render_inspector(
     channel_telemetry: &[crate::audio::tracker::ChannelTelemetry],
     ascii: bool,
     gfx: Option<&mut PixelTarget<'_>>,
+    hit: &mut TimelineHit,
 ) {
     if area.width < 12 || area.height < 4 {
         return;
@@ -75,6 +77,7 @@ pub(in crate::ui) fn render_inspector(
                 channel_telemetry,
                 ascii,
                 gfx,
+                hit,
             );
         }
         TrackerSubView::Instruments => {
@@ -98,6 +101,7 @@ fn render_samples(
     channel_telemetry: &[crate::audio::tracker::ChannelTelemetry],
     ascii: bool,
     gfx: Option<&mut PixelTarget<'_>>,
+    hit: &mut TimelineHit,
 ) {
     if assets.samples.is_empty() {
         frame.render_widget(
@@ -110,7 +114,7 @@ fn render_samples(
     state.selected_sample = state.selected_sample.min(assets.samples.len() - 1);
 
     let (list_area, detail_area) = split_list_detail(area);
-    render_sample_list(frame, list_area, state, assets, muted_samples, ascii);
+    render_sample_list(frame, list_area, state, assets, muted_samples, ascii, hit);
 
     if let Some(detail) = detail_area {
         let sample = &assets.samples[state.selected_sample];
@@ -168,7 +172,7 @@ fn render_samples(
                 );
             }
         }
-        render_piano_footer(frame, rows[2], state.last_audition_note, ascii);
+        render_piano_footer(frame, rows[2], state.last_audition_note, ascii, Some(hit));
     }
 }
 
@@ -179,6 +183,7 @@ fn render_sample_list(
     assets: &ModuleAssets,
     muted_samples: &[bool],
     ascii: bool,
+    hit: &mut TimelineHit,
 ) {
     let height = usize::from(area.height);
     if height == 0 || area.width == 0 {
@@ -212,10 +217,12 @@ fn render_sample_list(
         if selected {
             style = style.add_modifier(Modifier::BOLD);
         }
+        let row_rect = Rect::new(area.x, y, area.width, 1);
         frame.render_widget(
             Paragraph::new(clip_ellipsis(&label, usize::from(area.width), ascii)).style(style),
-            Rect::new(area.x, y, area.width, 1),
+            row_rect,
         );
+        hit.sample_rows.push((row_rect, abs_idx));
     }
 }
 
@@ -619,7 +626,7 @@ fn render_instruments(
             _ => inst.pitch_env.as_ref(),
         };
         render_envelope_graph(frame, rows[1], env, state.env_tab % 3, ascii, gfx);
-        render_piano_footer(frame, rows[2], state.last_audition_note, ascii);
+        render_piano_footer(frame, rows[2], state.last_audition_note, ascii, None);
     }
 }
 
@@ -932,7 +939,13 @@ fn render_message(
     }
 }
 
-fn render_piano_footer(frame: &mut Frame<'_>, area: Rect, last_note: Option<u8>, ascii: bool) {
+fn render_piano_footer(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    last_note: Option<u8>,
+    ascii: bool,
+    mut hit: Option<&mut TimelineHit>,
+) {
     if area.height == 0 || area.width == 0 {
         return;
     }
@@ -955,10 +968,11 @@ fn render_piano_footer(frame: &mut Frame<'_>, area: Rect, last_note: Option<u8>,
         if active {
             style = style.add_modifier(Modifier::BOLD | Modifier::REVERSED);
         }
-        frame.render_widget(
-            Paragraph::new(label).style(style),
-            Rect::new(x, area.y, w - 1, 1),
-        );
+        let key_rect = Rect::new(x, area.y, w - 1, 1);
+        frame.render_widget(Paragraph::new(label).style(style), key_rect);
+        if let Some(h) = hit.as_deref_mut() {
+            h.piano_keys.push((key_rect, note));
+        }
         x += w;
     }
 }

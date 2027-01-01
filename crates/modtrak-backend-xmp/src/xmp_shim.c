@@ -562,7 +562,13 @@ int modtrak_xmp_inst_info(const ModtrakXmpState *st, int idx, ModtrakXmpInstInfo
     copy_env(&ins->pei, &out->pan_env);
     copy_env(&ins->fei, &out->pitch_env);
     for (int k = 0; k < 120 && k < XMP_MAX_KEYS; k++) {
-        out->map_ins[k] = ins->map[k].ins;
+        int mapped = ins->map[k].ins;
+        if (ins->sub && mapped != 0xff && mapped >= 0 && mapped < ins->nsm) {
+            int sid = ins->sub[mapped].sid;
+            out->map_ins[k] = (sid >= 0 && sid < 255) ? (uint8_t)(sid + 1) : 0;
+        } else {
+            out->map_ins[k] = 0;
+        }
         out->map_xpo[k] = ins->map[k].xpo;
     }
     return 0;

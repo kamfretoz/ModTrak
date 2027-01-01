@@ -298,6 +298,7 @@ pub(in crate::ui) fn render<'a>(
             view.channel_telemetry,
             view.ascii_mode,
             view.gfx.as_deref_mut(),
+            &mut hit,
         );
     } else {
         state.render_inner_with_extras(

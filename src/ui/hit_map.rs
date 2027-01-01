@@ -87,6 +87,8 @@ pub struct TimelineHit {
     pub subview_tabs: Vec<(Rect, crate::ui::timeline::TrackerSubView)>,
     pub midi_subview_tabs: Vec<(Rect, crate::ui::timeline::MidiSubView)>,
     pub follow_badge: Option<Rect>,
+    pub sample_rows: Vec<(Rect, usize)>,
+    pub piano_keys: Vec<(Rect, u8)>,
 }
 
 #[derive(Debug, Clone, Default)]
