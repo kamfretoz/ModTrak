@@ -179,11 +179,12 @@ impl App {
         changed |= self.tick_timer_at(now);
         changed |= self.tick_discovery_radio(now);
         changed |= self.tick_visual_cycle_at(now);
+        if !self.message.is_empty() && self.message_until.is_none() {
+            self.message_until = Some(now + Duration::from_secs(7));
+        }
         if self.message_until.is_some_and(|until| now >= until) {
             self.message_until = None;
-            if !self.message.starts_with('!') {
-                self.message.clear();
-            }
+            self.message.clear();
             changed = true;
         }
         if self.poll_alerts_at(now).is_some() {

@@ -1349,7 +1349,7 @@ impl Default for App {
 impl App {
     pub fn set_notice(&mut self, msg: impl Into<String>) {
         self.message = msg.into();
-        self.message_until = Some(Instant::now() + std::time::Duration::from_secs(3));
+        self.message_until = Some(Instant::now() + std::time::Duration::from_secs(7));
     }
 
     /// Record a fatal or user-blocking error and present the reusable error

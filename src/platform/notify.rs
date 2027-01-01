@@ -62,7 +62,7 @@ impl AlertDispatcher {
 #[cfg(all(unix, not(target_os = "macos")))]
 fn dispatch_os_alert(title: &str, body: &str) {
     let _ = Command::new("notify-send")
-        .args(["--app-name=ModTrak", "--", title, body])
+        .args(["--app-name=ModTrak", "--expire-time=7000", "--", title, body])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
